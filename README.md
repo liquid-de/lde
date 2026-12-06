@@ -6,6 +6,7 @@ Customized Liquid Glass shell, dock, and apps for KDE Plasma based Linux desktop
 <li><a href="https://github.com/liquid-de/liquid-dock">Liquid Dock</a></li>
 <li><a href="https://github.com/liquid-de/scouter">Scouter (File Manager)</a></li>
 <li><a href="https://github.com/liquid-de/tidedrop">TideDrop (Shared Clipboard)</a></li>
+<li><a href="https://github.com/liquid-de/beacon">Beacon (Search, Meta+Space)</a></li>
 <li><a href="https://github.com/liquid-de/liquid-settings">Liquid Settings (Settings Manager)</a></li>
 <li><a href="https://github.com/liquid-de/liquid-widgets">Liquid Widgets (Calendar Widget, Google Calendar)</a></li>
 
@@ -68,7 +69,8 @@ The script:
 6. sets up **automatic effect rebuilds** (see below), after asking;
 7. builds and installs **Scouter**, **TideDrop** (an end-to-end encrypted shared clipboard and
    "Send to TideDrop" for files, between your PCs and phone through your own server; it starts
-   at login and is set up in Liquid Settings → TideDrop), **Liquid Settings** and **Liquid
+   at login and is set up in Liquid Settings → TideDrop), **Beacon** (a Spotlight-style search
+   that opens with Meta+Space; it starts at login), **Liquid Settings** and **Liquid
    Widgets** (a macOS-style calendar widget for the desktop with your Google Calendar events,
    which also show in the top bar's clock menu; add your own Google sign-in client and link
    Google in Liquid Settings → Internet Accounts, see the
