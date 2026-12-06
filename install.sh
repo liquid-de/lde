@@ -7,6 +7,7 @@
 #   Scouter          file manager                                     (github.com/liquid-de/scouter)
 #   TideDrop         end-to-end encrypted shared clipboard and file sending between your
 #                    devices, through your own server               (github.com/liquid-de/tidedrop)
+#   Beacon           Spotlight-style search, opens with Meta+Space     (github.com/liquid-de/beacon)
 #   Liquid Settings  settings app                                     (github.com/liquid-de/liquid-settings)
 #   Liquid Widgets   desktop calendar widget with Google Calendar, and the events in the top
 #                    bar's calendar                                    (github.com/liquid-de/liquid-widgets)
@@ -30,13 +31,14 @@ if [[ -f ${BASH_SOURCE[0]:-} ]]; then RERUN="bash ${BASH_SOURCE[0]}"; else RERUN
 
 # Install order matters: the theme's panel layout uses the top bar from Liquid Shell, and its
 # KWin tweaks configure Rounded Corners, if they're there.
-ALL_PARTS=(dock corners scouter tidedrop settings widgets theme terminal)
+ALL_PARTS=(dock corners scouter tidedrop beacon settings widgets theme terminal)
 
 declare -A REPO=(
     [dock]=liquid-de/liquid-dock
     [corners]=matinlotfali/KDE-Rounded-Corners
     [scouter]=liquid-de/scouter
     [tidedrop]=liquid-de/tidedrop
+    [beacon]=liquid-de/beacon
     [settings]=liquid-de/liquid-settings
     [widgets]=liquid-de/liquid-widgets
     [theme]=liquid-de/liquid-glass-theme
@@ -46,6 +48,7 @@ declare -A NAME=(
     [corners]="KDE Rounded Corners (window corners effect)"
     [scouter]="Scouter (file manager)"
     [tidedrop]="TideDrop (shared clipboard)"
+    [beacon]="Beacon (search, Meta+Space)"
     [settings]="Liquid Settings (settings app)"
     [widgets]="Liquid Widgets (calendar widget, Google Calendar)"
     [theme]="Liquid Glass (Plasma theme)"
@@ -207,6 +210,8 @@ pacman_pkgs() {
                           baloo-widgets kcompletion kjobwidgets kio kservice)
     wants tidedrop && pk+=(libsodium qtkeychain-qt6 qt6-websockets kcoreaddons kconfig ki18n
                            kguiaddons knotifications kstatusnotifieritem prison)
+    wants beacon && pk+=(kcoreaddons ki18n kconfig kservice kglobalaccel kdbusaddons kio krunner
+                         kwindowsystem baloo appstream-qt layer-shell-qt kirigami)
     wants settings && pk+=(kcoreaddons ki18n kconfig kconfigwidgets kcolorscheme kiconthemes
                            kwindowsystem kdbusaddons kservice kio solid networkmanager-qt bluez-qt
                            pulseaudio-qt libkscreen)
@@ -354,6 +359,18 @@ install_widgets() {
     info "(how: https://github.com/liquid-de/liquid-widgets#google-sign-in)."
 }
 
+# Beacon: runs in the background from login (/etc/xdg/autostart) so Meta+Space opens it at
+# once. A running copy is restarted so it's the new version.
+install_beacon() {
+    fetch beacon
+    build_and_install beacon
+    pkill -x beacon 2>/dev/null || true
+    if [[ -n ${WAYLAND_DISPLAY:-} ]]; then
+        setsid beacon >/dev/null 2>&1 < /dev/null &
+    fi
+    ok "Installed"
+}
+
 # TideDrop: the tidedropd daemon (clipboard sync, tray icon, file sending) and the "Send to
 # TideDrop" entry in Dolphin's and Scouter's context menus. It starts at login from
 # /etc/xdg/autostart; the top bar and Liquid Settings start it through D-Bus too.
@@ -424,6 +441,10 @@ uninstall_part() {
                 ok "Scouter is no longer the default file manager"
             fi
             uninstall_cmake scouter
+            ;;
+        beacon)
+            pkill -x beacon 2>/dev/null || true
+            uninstall_cmake beacon
             ;;
         settings) uninstall_cmake settings ;;
         widgets)
@@ -956,6 +977,7 @@ for p in "${PARTS[@]}"; do
         scouter|settings) install_app "$p" ;;
         widgets) install_widgets ;;
         tidedrop) install_tidedrop ;;
+        beacon) install_beacon ;;
         theme) install_theme ;;
         terminal) setup_terminal ;;
     esac
@@ -985,6 +1007,7 @@ if { wants dock || wants corners; } && [[ -e $REBUILD_CONF ]]; then
 fi
 wants scouter && info "Scouter is in your app menu (or run: scouter)."
 wants tidedrop && info "TideDrop: set it up in Liquid Settings → TideDrop, or from its icon in the top bar."
+wants beacon && info "Beacon: press Meta+Space to search. Change the shortcut and its animations in Liquid Settings → Beacon."
 wants settings && info "Liquid Settings is in your app menu (or run: liquid-settings)."
 wants widgets && info "Calendar widget: Liquid Settings → Widgets → Calendar → Add, and link Google in Internet Accounts."
 info "To update later, run this again: ${RERUN% -s --}"
