@@ -297,7 +297,10 @@ build_and_install() {
         -DCMAKE_BUILD_TYPE=RelWithDebInfo \
         -DBUILD_TESTING=OFF \
         >"$dir/build.log" 2>&1 || { tail -n 30 "$dir/build.log" >&2; die "configuring ${REPO[$1]} failed (full log: $dir/build.log)"; }
-    cmake --build "$dir/build" >>"$dir/build.log" 2>&1 \
+    # --clean-first: pacman gives installed headers the package's build time, which can be older
+    # than our object files, so an incremental build can miss a KWin or Qt update (and keep an
+    # effect built for the old KWin).
+    cmake --build "$dir/build" --clean-first >>"$dir/build.log" 2>&1 \
         || { tail -n 30 "$dir/build.log" >&2; die "building ${REPO[$1]} failed (full log: $dir/build.log)"; }
     info "Installing into /usr (sudo)"
     sudo cmake --install "$dir/build" >>"$dir/build.log" 2>&1 \
@@ -854,13 +857,6 @@ cmake_version() {
         return
     done
 }
-declare -A VER=(
-    [kwin]="$(cmake_version KWin)"
-    [qt]="$(cmake_version Qt6Core)/$(cmake_version Qt6Qml)"
-    [plasma]="$(cmake_version Plasma)"
-)
-key_for() { local d out=""; for d in $1; do out+="$d=${VER[$d]:-?} "; done; printf '%s' "${out% }"; }
-
 # The KWin version an effect plugin was built for: KWin refuses it unless its IID,
 # org.kde.kwin.EffectPluginFactory<version>, matches its own version.
 effect_built_for() {
@@ -868,11 +864,29 @@ effect_built_for() {
         head -n 1 | sed 's/^org\.kde\.kwin\.EffectPluginFactory//'
 }
 
+# The version KWin expects in an effect's IID. libkwin compares against that string itself, so
+# read it from there (falling back to the version KWin's CMake files give).
+kwin_plugin_version() {
+    local lib v
+    for lib in /usr/lib*/libkwin.so.6* /usr/lib/*/libkwin.so.6*; do
+        [[ -f $lib ]] || continue
+        v="$(effect_built_for "$lib")"
+        [[ -n $v ]] && { echo "$v"; return; }
+    done
+    cmake_version KWin
+}
+declare -A VER=(
+    [kwin]="$(kwin_plugin_version)"
+    [qt]="$(cmake_version Qt6Core)/$(cmake_version Qt6Qml)"
+    [plasma]="$(cmake_version Plasma)"
+)
+key_for() { local d out=""; for d in $1; do out+="$d=${VER[$d]:-?} "; done; printf '%s' "${out% }"; }
+
 # why_broken DIR: prints why something the part installed can't work any more, if it can't.
 why_broken() {
     local manifest="$1/build/install_manifest.txt" f v lib
     [[ -r $manifest ]] || return 0
-    while IFS= read -r f; do
+    while IFS= read -r f || [[ -n $f ]]; do
         [[ -e $f ]] || { echo "$f is missing"; return; }
         case "$f" in
             */kwin/effects/plugins/*.so)
@@ -915,7 +929,7 @@ untracked_stale_effects() {
     for entry in "${PARTS[@]}"; do
         IFS='|' read -r _ dir _ <<<"$entry"
         [[ -r $dir/build/install_manifest.txt ]] || continue
-        while IFS= read -r f; do tracked+=("$(readlink -f -- "$f" 2>/dev/null || echo "$f")"); done \
+        while IFS= read -r f || [[ -n $f ]]; do tracked+=("$(readlink -f -- "$f" 2>/dev/null || echo "$f")"); done \
             <"$dir/build/install_manifest.txt"
     done
     for f in /usr/lib*/qt6/plugins/kwin/effects/plugins/*.so /usr/local/lib*/qt6/plugins/kwin/effects/plugins/*.so; do
@@ -985,7 +999,7 @@ home="$(getent passwd "$OWNER" | cut -d: -f6)"
 as_owner() { runuser -u "$OWNER" -- env HOME="$home" "$@"; }
 build() {
     as_owner cmake -S "$1" -B "$1/build" >>"$1/build.log" 2>&1 &&
-        as_owner cmake --build "$1/build" >>"$1/build.log" 2>&1
+        as_owner cmake --build "$1/build" --clean-first >>"$1/build.log" 2>&1   # see install.sh
 }
 rebuild() {
     local dir="$1" name="$2"
@@ -1020,7 +1034,7 @@ for entry in "${PARTS[@]}"; do
     if rebuild "$dir" "$name" && [[ -z $(why_broken "$dir") ]]; then
         echo "$key" >"$stamp"
         rebuilt+=("$name")
-        while IFS= read -r f; do
+        while IFS= read -r f || [[ -n $f ]]; do
             [[ $f == */kwin/effects/plugins/*.so ]] && effects+=("$(basename "$f" .so)")
         done <"$dir/build/install_manifest.txt"
         say "  $name: rebuilt"
