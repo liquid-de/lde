@@ -12,7 +12,8 @@
 #   Liquid Widgets   desktop calendar widget with Google Calendar, and the events in the top
 #                    bar's calendar                                    (github.com/liquid-de/liquid-widgets)
 #   Liquid Glass     global theme: colours, Kvantum, icons, wallpaper (github.com/liquid-de/liquid-glass-theme)
-#   Terminal         fish as your shell with a macOS-style prompt, Konsole without its toolbar
+#   Terminal         fish as your shell with a macOS-style prompt, Konsole with a macOS look
+#                    (light and dark profiles that follow Plasma) and no toolbar
 #
 # After installing it sets up the desktop: Scouter as the default file manager and in the dock
 # (it asks), the dock's pinned apps (it asks), only the Liquid Shell top bar as a panel, and at
@@ -66,7 +67,8 @@ Usage: bash install.sh [options] [-- theme options]
 Downloads, builds and installs LiquidDE: Liquid Shell (dock, top bar and glass effect),
 KDE Rounded Corners, Scouter, TideDrop (shared clipboard), Liquid Settings, Liquid Widgets
 (calendar widget with Google Calendar) and the Liquid Glass
-theme, and sets up the terminal (fish with a macOS-style prompt, Konsole without its toolbar).
+theme, and sets up the terminal (fish with a macOS-style prompt, Konsole with a macOS look in
+light and dark, without its toolbar).
 Then it sets up the desktop: Scouter as the default file manager and in the dock, the dock's
 pinned apps and the panels (only the Liquid Shell top bar). Run it again to update everything.
 
@@ -708,6 +710,103 @@ EOF
 # Konsole's toolbars ("New Tab", "Split View", ... and the session toolbar), hidden.
 KONSOLE_TOOLBARS=(mainToolBar sessionToolbar)
 
+# Konsole's look: the "MacOS" profile (dark) and "MacOS Light", each with its color scheme and an
+# 8px margin. Konsole switches between them when Plasma goes light or dark (a Konsole too old
+# for that keeps MacOS).
+KONSOLE_DATA="${XDG_DATA_HOME:-$HOME/.local/share}/konsole"
+KONSOLE_FILES=(MacOS.colorscheme MacOSLight.colorscheme MacOS.profile "MacOS Light.profile")
+
+# Each color as Section=r,g,b: background, foreground and the 8 ANSI colors (normal, faint, intense).
+MACOS_DARK=(
+    Background=25,27,31 BackgroundFaint=25,27,31 BackgroundIntense=25,27,31
+    Foreground=255,255,255 ForegroundFaint=255,255,255 ForegroundIntense=255,255,255
+    Color0=87,109,132 Color0Faint=65,80,98 Color0Intense=132,162,191
+    Color1=164,60,60 Color1Faint=113,58,56 Color1Intense=232,109,97
+    Color2=85,168,97 Color2Faint=77,116,81 Color2Intense=107,218,122
+    Color3=189,169,117 Color3Faint=130,116,81 Color3Intense=250,229,152
+    Color4=103,154,182 Color4Faint=66,101,118 Color4Intense=115,191,245
+    Color5=172,126,191 Color5Faint=96,70,107 Color5Intense=215,157,247
+    Color6=128,195,200 Color6Faint=78,119,122 Color6Intense=153,240,240
+    Color7=183,189,206 Color7Faint=111,114,125 Color7Intense=227,235,253
+)
+# The same colors made darker, so they read on a white background.
+MACOS_LIGHT=(
+    Background=255,255,255 BackgroundFaint=255,255,255 BackgroundIntense=255,255,255
+    Foreground=29,29,31 ForegroundFaint=110,110,115 ForegroundIntense=0,0,0
+    Color0=59,66,82 Color0Faint=120,128,140 Color0Intense=102,112,128
+    Color1=192,57,43 Color1Faint=214,140,132 Color1Intense=224,82,67
+    Color2=40,134,58 Color2Faint=128,176,136 Color2Intense=52,168,77
+    Color3=166,120,8 Color3Faint=196,170,110 Color3Intense=200,150,20
+    Color4=30,100,180 Color4Faint=120,160,205 Color4Intense=0,122,255
+    Color5=142,68,173 Color5Faint=185,145,205 Color5Intense=175,82,222
+    Color6=22,130,140 Color6Faint=120,175,180 Color6Intense=30,160,175
+    Color7=160,165,175 Color7Faint=200,203,210 Color7Intense=214,218,226
+)
+
+# konsole_scheme DESCRIPTION Section=r,g,b...: a Konsole .colorscheme, translucent with blur.
+konsole_scheme() {
+    local kv
+    for kv in "${@:2}"; do printf '[%s]\nColor=%s\n\n' "${kv%%=*}" "${kv#*=}"; done
+    printf '[General]\nAnchor=0.5,0.5\nBlur=true\nColorRandomization=false\nDescription=%s\n' "$1"
+    printf 'FillStyle=Tile\nOpacity=0.8\nWallpaper=\nWallpaperFlipType=NoFlip\nWallpaperOpacity=1\n'
+}
+
+# konsole_profile NAME SCHEME: a Konsole .profile.
+konsole_profile() {
+    printf '[Appearance]\nColorScheme=%s\nTerminalCenter=false\nTerminalMargin=8\n\n' "$2"
+    printf '[General]\nName=%s\nParent=FALLBACK/\n' "$1"
+}
+
+konsolerc() { # konsolerc GROUP KEY [VALUE]: reads KEY, or writes VALUE
+    if (( $# == 2 )); then kreadconfig6 --file konsolerc --group "$1" --key "$2" 2>/dev/null || true
+    else kwriteconfig6 --file konsolerc --group "$1" --key "$2" "$3"; fi
+}
+
+setup_konsole() {
+    mkdir -p "$KONSOLE_DATA"
+    konsole_scheme "MacOS" "${MACOS_DARK[@]}" >"$KONSOLE_DATA/MacOS.colorscheme"
+    konsole_scheme "MacOS Light" "${MACOS_LIGHT[@]}" >"$KONSOLE_DATA/MacOSLight.colorscheme"
+    konsole_profile "MacOS" MacOS >"$KONSOLE_DATA/MacOS.profile"
+    konsole_profile "MacOS Light" MacOSLight >"$KONSOLE_DATA/MacOS Light.profile"
+
+    # Remember the default profile it had, for --uninstall.
+    local cur; cur="$(konsolerc "Desktop Entry" DefaultProfile)"
+    if [[ -n $cur && $cur != MacOS.profile && -z $(konsolerc LiquidDE PreviousDefaultProfile) ]]; then
+        konsolerc LiquidDE PreviousDefaultProfile "$cur"
+    fi
+    konsolerc "Desktop Entry" DefaultProfile MacOS.profile
+    konsolerc LightDarkTheme SyncProfileWithSystemTheme true
+    konsolerc LightDarkTheme LightThemeProfile "MacOS Light"
+    konsolerc LightDarkTheme DarkThemeProfile MacOS
+    ok "Konsole uses the MacOS profile, and MacOS Light when Plasma is light"
+
+    local tb
+    for tb in "${KONSOLE_TOOLBARS[@]}"; do
+        kwriteconfig6 --file konsolerc --group MainWindow --group "Toolbar $tb" --key Hidden true
+    done
+    ok "Konsole's toolbars are hidden (new windows)"
+}
+
+uninstall_konsole() {
+    local f prev
+    for f in "${KONSOLE_FILES[@]}"; do rm -f -- "$KONSOLE_DATA/$f"; done
+    prev="$(konsolerc LiquidDE PreviousDefaultProfile)"
+    if [[ -n $prev ]]; then
+        konsolerc "Desktop Entry" DefaultProfile "$prev"
+    elif [[ $(konsolerc "Desktop Entry" DefaultProfile) == MacOS.profile ]]; then
+        kwriteconfig6 --file konsolerc --group "Desktop Entry" --key DefaultProfile --delete 2>/dev/null || true
+    fi
+    kwriteconfig6 --file konsolerc --group LiquidDE --key PreviousDefaultProfile --delete 2>/dev/null || true
+    for f in SyncProfileWithSystemTheme LightThemeProfile DarkThemeProfile; do
+        kwriteconfig6 --file konsolerc --group LightDarkTheme --key "$f" --delete 2>/dev/null || true
+    done
+    ok "Removed the MacOS Konsole profiles${prev:+ (default profile is $prev again)}"
+    for f in "${KONSOLE_TOOLBARS[@]}"; do
+        kwriteconfig6 --file konsolerc --group MainWindow --group "Toolbar $f" --key Hidden --delete 2>/dev/null || true
+    done
+    ok "Konsole's toolbars are back"
+}
+
 setup_terminal() {
     local fish; fish="$(command -v fish || true)"
     if [[ -z $fish ]]; then
@@ -737,11 +836,7 @@ setup_terminal() {
     fi
 
     if have konsole || [[ -f $CONFIG/konsolerc ]]; then
-        local tb
-        for tb in "${KONSOLE_TOOLBARS[@]}"; do
-            kwriteconfig6 --file konsolerc --group MainWindow --group "Toolbar $tb" --key Hidden true
-        done
-        ok "Konsole's toolbars are hidden (new windows)"
+        setup_konsole
     fi
 }
 
@@ -753,11 +848,7 @@ uninstall_terminal() {
     elif [[ -f $FISH_CONF ]] && cmp -s <(fish_config) "$FISH_CONF"; then
         rm -f -- "$FISH_CONF" && ok "Removed the LiquidDE config.fish"
     fi
-    local tb
-    for tb in "${KONSOLE_TOOLBARS[@]}"; do
-        kwriteconfig6 --file konsolerc --group MainWindow --group "Toolbar $tb" --key Hidden --delete 2>/dev/null || true
-    done
-    ok "Konsole's toolbars are back"
+    uninstall_konsole
     info "Your login shell wasn't changed. To switch back: chsh -s /bin/bash"
 }
 
