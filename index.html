@@ -61,7 +61,15 @@
         <h2>Install</h2>
         <p>You need KDE Plasma 6 on Wayland and, for now, an Arch-based distribution (Arch, CachyOS, EndeavourOS, Manjaro). The script installs the dependencies with pacman and yay, then builds and installs the dock, KDE Rounded Corners, Scouter, TideDrop, Liquid Settings, the calendar widget and the theme with Apple's SF fonts. It also makes Scouter your file manager and sets up the dock if you want, leaves only the Liquid top bar as a panel, gives fish a macOS-style prompt, and offers to reboot at the end.</p>
 <pre><code>curl -fsSL <a href="install.sh">https://liquid-de.github.io/lde/install.sh</a> | bash</code></pre>
-        <p>Run it again to update. The dock's glass and the rounded corners rebuild themselves after KWin and Qt updates, so there's nothing to do then.</p>
+        <p>Run it again to update.</p>
+
+        <h3>After KWin, Qt and Plasma updates</h3>
+        <p>KWin only loads effects built for its exact version, and the apps use Qt and Plasma interfaces that change between versions. A pacman hook rebuilds what an update broke right after it, the system checks again at boot, and you get a notification if something still needs it. To check or rebuild by hand:</p>
+<pre><code>liquidde-rebuild --status
+sudo liquidde-rebuild</code></pre>
+        <p>To rebuild the glass and rounded corners anyway, or if you installed without the automatic rebuilds:</p>
+<pre><code>sudo liquidde-rebuild --force dock corners</code></pre>
+<pre><code>curl -fsSL https://liquid-de.github.io/lde/install.sh | bash -s -- --only dock,corners</code></pre>
         <p>Options, installing by hand and uninstalling: see the <a href="https://github.com/liquid-de/lde#install">install guide</a>.</p>
     </section>
 

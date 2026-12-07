@@ -66,7 +66,7 @@ The script:
    the effect into the running KWin, starts the dock and offers to start it at login;
 5. builds and installs **KDE Rounded Corners** and turns it on in the running KWin (its settings
    are in System Settings → Window Management → Desktop Effects → Rounded Corners);
-6. sets up **automatic effect rebuilds** (see below), after asking;
+6. sets up **automatic rebuilds** after KWin, Qt and Plasma updates (see below), after asking;
 7. builds and installs **Scouter**, **TideDrop** (an end-to-end encrypted shared clipboard and
    "Send to TideDrop" for files, between your PCs and phone through your own server; it starts
    at login and is set up in Liquid Settings → TideDrop), **Beacon** (a Spotlight-style search
@@ -102,7 +102,7 @@ end of it.
 |---|---|
 | `-y`, `--yes` | No questions: install dependencies, start the dock at login, apply the theme with its panel layout and KWin tweaks, make Scouter the default file manager and pin it in the dock instead of Dolphin; keeps your other dock pins and never reboots |
 | `--no-deps` | Don't install build dependencies with the package manager |
-| `--no-auto-rebuild` | Don't set up automatic rebuilds of the KWin effects |
+| `--no-auto-rebuild` | Don't set up automatic rebuilds after KWin, Qt and Plasma updates |
 | `--only dock,theme` | Only these parts (`dock`, `corners`, `scouter`, `tidedrop`, `settings`, `widgets`, `theme`, `terminal`) |
 | `--skip theme` | Everything except these parts |
 | `--src DIR` | Keep the sources somewhere else |
@@ -123,32 +123,52 @@ Corners settings that match the theme, faster animations; it asks, default yes) 
   Kvantum and GTK styles are picked up everywhere.
 - To update everything, run `bash install.sh` again.
 
-### KWin and Qt updates
+### KWin, Qt and Plasma updates
 
-KWin only loads effects built for its exact version, and the effects use Qt's private API, so
-after a KWin or Qt update the dock would lose its glass and windows their rounded corners until
-the effects are rebuilt. The script sets that up to happen on its own:
+The compiled parts are tied to the exact versions they were built against. KWin only loads
+effects built for its own version, so after a KWin update the dock loses its glass and windows
+their rounded corners (the journal says the effect "was built for a different version of KWin").
+Scouter, Beacon and Liquid Settings use Qt's private API, and the top bar and the widgets use
+Plasma libraries that change between versions. So the script sets up `liquidde-rebuild`, which
+rebuilds whatever an update made stale or broke:
 
-- A **pacman hook** rebuilds the effects right after pacman (or yay) updates `kwin` or
-  `qt6-base`. You see the build in pacman's output.
-- As a fallback, `liquidde-effects.service` checks at boot, before the login screen, whether
-  KWin or Qt changed since the last build, and rebuilds the effects if so. That covers updates
-  from Discover and a rebuild that failed. When nothing changed it finishes at once; otherwise
-  the login screen waits for the build (a few minutes).
+- A **pacman hook** runs it right after pacman (or yay) updates `kwin`, `qt6-base`,
+  `qt6-declarative`, `libplasma` or `plasma-workspace`. It only rebuilds the parts that depend
+  on what changed (a Plasma update: the dock, Rounded Corners and the widgets; a Qt update: all
+  of them but TideDrop), and loads the rebuilt effects if KWin is already the new version.
+- **At boot**, `liquidde-rebuild.service` checks again before the login screen, for updates
+  from Discover and for a rebuild that failed. When nothing needs it, it's done at once.
+- **At login** you get a notification if something still needs rebuilding.
 
-The rebuild uses the sources in `~/.local/share/liquidde/src/`, built as you and installed as
-root. If a build fails, it pulls the latest source and tries once more; the effects are then
-checked again at the next boot. To see what happened, or to rebuild by hand:
+Besides the versions it built for, it checks the installed files themselves: a KWin effect built
+for another KWin version (also one you rebuilt by hand from another clone) or a program whose
+library is gone gets rebuilt too. Running `install.sh` again does the same check for every
+installed part, also the ones you didn't pick this time.
+
+Rebuilds use the sources in `~/.local/share/liquidde/src/`, built as you and installed as root.
+If a build fails, it pulls the latest source and tries once more.
+
+**To check or rebuild by hand**, for example right after a KWin update:
 
 ```sh
-journalctl -b -u liquidde-effects
-sudo liquidde-rebuild-effects --force
+liquidde-rebuild --status            # what's up to date, stale or broken
+sudo liquidde-rebuild                # rebuild what's stale or broken
+sudo liquidde-rebuild --force dock   # rebuild the dock and its effect anyway (or: corners, scouter, ...)
+journalctl -t liquidde-rebuild       # what the hook and the service did
 ```
 
-The parts installed are `/usr/local/bin/liquidde-rebuild-effects`,
-`/etc/liquidde/effects.conf`, `/etc/systemd/system/liquidde-effects.service` and
-`/etc/pacman.d/hooks/90-liquidde-effects.hook`. Uninstalling the dock and Rounded Corners
-removes them.
+Without the automatic rebuilds (installed with `--no-auto-rebuild`, or before they existed),
+run the installer for the parts instead:
+
+```sh
+curl -fsSL https://liquid-de.github.io/lde/install.sh | bash -s -- --only dock,corners
+```
+
+The files are `/usr/local/bin/liquidde-rebuild`, `/etc/liquidde/rebuild.conf`,
+`/etc/pacman.d/hooks/90-liquidde-rebuild.hook`, `/etc/systemd/system/liquidde-rebuild.service`,
+`/etc/xdg/autostart/liquidde-rebuild-check.desktop` and `/var/lib/liquidde/`. They replace the
+earlier `liquidde-rebuild-effects` setup, which only covered the two effects, and uninstalling
+the last compiled part removes them.
 
 ### By hand
 
@@ -193,7 +213,7 @@ bash install.sh --uninstall
 ```
 
 This removes the files the apps and effects installed (from each build's `install_manifest.txt`),
-the automatic effect rebuilds, the dock's autostart entry and the theme files. Scouter hands
+the automatic rebuilds, the dock's autostart entry and the theme files. Scouter hands
 folders back to your previous file manager, your earlier `config.fish` is restored and Konsole's
 toolbars come back; your login shell stays fish (`chsh -s /bin/bash` to change it). Your settings from before the theme are in
 `~/.config/liquid-glass-backup/`, and the sources stay in `~/.local/share/liquidde/src/`. If

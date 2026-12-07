@@ -76,7 +76,7 @@ pinned apps and the panels (only the Liquid Shell top bar). Run it again to upda
                       dock's pinned apps, don't reboot)
       --no-deps       Don't install build dependencies with the package manager
       --no-auto-rebuild
-                      Don't rebuild the KWin effects automatically after KWin/Qt updates
+                      Don't rebuild the compiled parts automatically after KWin, Qt and Plasma updates
       --only LIST     Only these parts, comma separated: ${ALL_PARTS[*]}
       --skip LIST     Everything except these parts
       --src DIR       Where to keep the sources (default: $SRC_DIR)
@@ -302,6 +302,7 @@ build_and_install() {
     info "Installing into /usr (sudo)"
     sudo cmake --install "$dir/build" >>"$dir/build.log" 2>&1 \
         || { tail -n 30 "$dir/build.log" >&2; die "installing ${REPO[$1]} failed (full log: $dir/build.log)"; }
+    BUILT+=("$1")
 }
 
 kwin_effect() { # kwin_effect load|unload EFFECT_ID
@@ -749,20 +750,43 @@ uninstall_terminal() {
     info "Your login shell wasn't changed. To switch back: chsh -s /bin/bash"
 }
 
-# ---------------------------------------------------------------- automatic effect rebuilds
+# ---------------------------------------------------------------- automatic rebuilds
 
-# KWin only loads effects built against its exact version, and the effects use Qt's private API,
-# so a KWin or Qt update leaves the dock without glass and windows with square corners until the
-# effects are rebuilt. This installs a small root helper that rebuilds them when KWin or Qt
-# changed, run by a pacman hook right after such an update and by a systemd service at boot,
-# before the login screen (catches updates installed some other way, or a failed rebuild).
+# The compiled parts are tied to the exact versions they were built against:
+#   - KWin only loads effects built for its exact version (the plugin's IID carries it), so a
+#     KWin update turns the glass and the rounded corners off until they're rebuilt;
+#   - Scouter, Beacon and Liquid Settings use Qt's private API, which can change in any Qt update;
+#   - the top bar and the widgets use Plasma libraries without a stable ABI.
+# This installs a root helper, liquidde-rebuild, that rebuilds whatever a KWin, Qt or Plasma update
+# made stale or broke, from the sources in $SRC_DIR. A pacman hook runs it right after such an
+# update, a systemd service at boot (before the login screen) catches anything that was missed,
+# and at login it shows a notification if something still needs rebuilding.
 
-REBUILD_BIN=/usr/local/bin/liquidde-rebuild-effects
-REBUILD_CONF=/etc/liquidde/effects.conf
-REBUILD_UNIT=/etc/systemd/system/liquidde-effects.service
-REBUILD_HOOK=/etc/pacman.d/hooks/90-liquidde-effects.hook
-REBUILD_STAMP=/var/lib/liquidde/effects.stamp
-EFFECT_PARTS=(dock corners)
+REBUILD_BIN=/usr/local/bin/liquidde-rebuild
+REBUILD_CONF=/etc/liquidde/rebuild.conf
+REBUILD_UNIT=/etc/systemd/system/liquidde-rebuild.service
+REBUILD_HOOK=/etc/pacman.d/hooks/90-liquidde-rebuild.hook
+REBUILD_AUTOSTART=/etc/xdg/autostart/liquidde-rebuild-check.desktop
+REBUILD_STATE=/var/lib/liquidde
+# Files of the earlier version, which only covered the two effects.
+OLD_REBUILD_FILES=(/usr/local/bin/liquidde-rebuild-effects /etc/liquidde/effects.conf
+                   /etc/systemd/system/liquidde-effects.service
+                   /etc/pacman.d/hooks/90-liquidde-effects.hook /var/lib/liquidde/effects.stamp)
+
+# What each compiled part has to be rebuilt for, in build order (widgets use Liquid Settings'
+# library, so they come after it). TideDrop only uses stable APIs: it's rebuilt only if a library
+# it needs is gone.
+COMPILED_PARTS=(dock corners scouter tidedrop beacon settings widgets)
+declare -A REBUILD_ON=(
+    [dock]="kwin qt plasma"
+    [corners]="kwin qt"
+    [scouter]="qt"
+    [tidedrop]=""
+    [beacon]="qt"
+    [settings]="qt"
+    [widgets]="qt plasma"
+)
+BUILT=()   # parts built in this run (build_and_install adds to it)
 
 # sudo_write MODE FILE: writes stdin to FILE as root.
 sudo_write() {
@@ -774,25 +798,44 @@ sudo_write() {
 rebuild_helper() {
     cat <<'EOF'
 #!/usr/bin/env bash
-# liquidde-rebuild-effects: rebuilds LiquidDE's KWin effects when KWin or Qt changed.
-# Installed by LiquidDE's install.sh; run by a pacman hook after KWin/Qt updates and by
-# liquidde-effects.service at boot. The sources are built as their owner and installed as root.
+# liquidde-rebuild: rebuilds the LiquidDE parts that a KWin, Qt or Plasma update made stale or broke.
+# Installed by LiquidDE's install.sh. A pacman hook runs it after those updates, and
+# liquidde-rebuild.service at boot. Sources are built as their owner and installed as root.
 #
-#   liquidde-rebuild-effects                 rebuild if KWin or Qt changed since the last build
-#   liquidde-rebuild-effects --force         rebuild now
-#   liquidde-rebuild-effects --mark-current  record the current versions as built
+#   sudo liquidde-rebuild                    rebuild what's stale or broken
+#   sudo liquidde-rebuild --force [PART...]  rebuild every part (or these) now
+#   sudo liquidde-rebuild --mark-current PART...
+#                                            record PARTs as built for what's installed now
+#   liquidde-rebuild --status                show each part's state
+#   liquidde-rebuild --notify                notify if something needs rebuilding (runs at login)
+#
+# A part is rebuilt when KWin, Qt or Plasma (whichever it depends on) changed since it was built,
+# when one of its KWin effects was built for another KWin version, or when a library it links
+# against is gone. Logs: journalctl -t liquidde-rebuild (and -u liquidde-rebuild).
 set -uo pipefail
 
-CONF=/etc/liquidde/effects.conf
-STAMP=/var/lib/liquidde/effects.stamp
+CONF=/etc/liquidde/rebuild.conf
+STATE=/var/lib/liquidde
+TAG=liquidde-rebuild
 
 mode="${1:-check}"
-case "$mode" in check|--force|--mark-current) ;; *) echo "usage: $0 [--force|--mark-current]" >&2; exit 2 ;; esac
-(( EUID == 0 )) || { echo "run it as root: sudo $0 $*" >&2; exit 1; }
-[[ -r $CONF ]] || { echo "$CONF is missing; nothing to rebuild."; exit 0; }
-OWNER="" DIRS=()
+(( $# )) && shift
+case "$mode" in
+    check|--force|--mark-current|--status|--notify) ;;
+    *) sed -n '6,11s/^# //p' "$0" >&2; exit 2 ;;
+esac
+if [[ ! -r $CONF ]]; then
+    [[ $mode == --notify ]] || echo "$CONF is missing; nothing to rebuild."
+    exit 0
+fi
+OWNER="" PARTS=()
 # shellcheck source=/dev/null
-source "$CONF"
+source "$CONF"   # OWNER, and PARTS=("name|source dir|depends on" ...)
+
+say() { # to the terminal or the service's journal, and to the journal when run from pacman
+    echo "$*"
+    [[ -n ${INVOCATION_ID:-} ]] || logger -t "$TAG" -- "$*" 2>/dev/null || true
+}
 
 # The version a CMake package was installed with, from its <Name>ConfigVersion*.cmake file.
 cmake_version() {
@@ -803,18 +846,125 @@ cmake_version() {
         return
     done
 }
-current="kwin=$(cmake_version KWin) qt=$(cmake_version Qt6Core)"
+declare -A VER=(
+    [kwin]="$(cmake_version KWin)"
+    [qt]="$(cmake_version Qt6Core)/$(cmake_version Qt6Qml)"
+    [plasma]="$(cmake_version Plasma)"
+)
+key_for() { local d out=""; for d in $1; do out+="$d=${VER[$d]:-?} "; done; printf '%s' "${out% }"; }
+
+# The KWin version an effect plugin was built for: KWin refuses it unless its IID,
+# org.kde.kwin.EffectPluginFactory<version>, matches its own version.
+effect_built_for() {
+    grep -aoE 'org\.kde\.kwin\.EffectPluginFactory[0-9]+(\.[0-9]+)*' "$1" 2>/dev/null |
+        head -n 1 | sed 's/^org\.kde\.kwin\.EffectPluginFactory//'
+}
+
+# why_broken DIR: prints why something the part installed can't work any more, if it can't.
+why_broken() {
+    local manifest="$1/build/install_manifest.txt" f v lib
+    [[ -r $manifest ]] || return 0
+    while IFS= read -r f; do
+        [[ -e $f ]] || { echo "$f is missing"; return; }
+        case "$f" in
+            */kwin/effects/plugins/*.so)
+                v="$(effect_built_for "$f")"
+                if [[ -n $v && -n ${VER[kwin]} && $v != "${VER[kwin]}" ]]; then
+                    echo "${f##*/} was built for KWin $v, but KWin is ${VER[kwin]}"; return
+                fi ;;
+        esac
+        case "$f" in
+            *.so|*.so.*|*/bin/*)
+                lib="$(ldd "$f" 2>/dev/null | awk '/not found/ {print $1; exit}')"
+                [[ -z $lib ]] || { echo "${f##*/} needs $lib, which is gone"; return; } ;;
+        esac
+    done <"$manifest"
+}
+
+# Runs a command in the owner's desktop session, if they're logged in.
+in_session() {
+    local uid; uid="$(id -u "$OWNER" 2>/dev/null)" || return 1
+    [[ -S /run/user/$uid/bus ]] || return 1
+    if (( EUID == 0 )); then
+        runuser -u "$OWNER" -- env DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
+            XDG_RUNTIME_DIR="/run/user/$uid" "$@"
+    else
+        "$@"
+    fi
+}
+notify() { # notify ICON TITLE BODY
+    command -v gdbus >/dev/null || return 0
+    in_session gdbus call --session --dest org.freedesktop.Notifications \
+        --object-path /org/freedesktop/Notifications --method org.freedesktop.Notifications.Notify \
+        LiquidDE 0 "$1" "$2" "$3" '[]' '{}' 0 >/dev/null 2>&1 || true
+}
+
+# KWin effects outside every part's manifest, built for another KWin and not from a package:
+# built by hand, so this can't rebuild them, only say so.
+untracked_stale_effects() {
+    local f v manifests=()
+    for entry in "${PARTS[@]}"; do
+        IFS='|' read -r _ dir _ <<<"$entry"
+        [[ -r $dir/build/install_manifest.txt ]] && manifests+=("$dir/build/install_manifest.txt")
+    done
+    for f in /usr/lib*/qt6/plugins/kwin/effects/plugins/*.so; do
+        [[ -f $f ]] || continue
+        (( ${#manifests[@]} )) && grep -qxF "$f" "${manifests[@]}" && continue
+        pacman -Qoq "$f" >/dev/null 2>&1 && continue
+        v="$(effect_built_for "$f")"
+        [[ -n $v && -n ${VER[kwin]} && $v != "${VER[kwin]}" ]] &&
+            echo "${f##*/} (built by hand for KWin $v)"
+    done
+}
+
+# ---- --status and --notify don't need root
+
+if [[ $mode == --status ]]; then
+    for entry in "${PARTS[@]}"; do
+        IFS='|' read -r name dir deps <<<"$entry"
+        if [[ ! -r $dir/build/install_manifest.txt ]]; then printf '%-10s not installed\n' "$name"; continue; fi
+        broken="$(why_broken "$dir")"
+        built="$(cat "$STATE/stamps/$name" 2>/dev/null || echo unknown)"
+        if [[ -n $broken ]]; then state="BROKEN: $broken"
+        elif [[ $built != "$(key_for "$deps")" ]]; then state="stale: built for [$built], now [$(key_for "$deps")]"
+        else state="ok${deps:+ [$built]}"; fi
+        printf '%-10s %s\n' "$name" "$state"
+    done
+    untracked_stale_effects | sed 's/^/untracked  /'
+    [[ -f $STATE/failed ]] && { echo; echo "Last rebuild failed:"; sed 's/^/  /' "$STATE/failed"; }
+    exit 0
+fi
+
+if [[ $mode == --notify ]]; then
+    problems=()
+    [[ -f $STATE/failed ]] && mapfile -t problems <"$STATE/failed"
+    for entry in "${PARTS[@]}"; do
+        IFS='|' read -r name dir _ <<<"$entry"
+        broken="$(why_broken "$dir")"
+        [[ -n $broken ]] && problems+=("$name: $broken")
+    done
+    mapfile -t -O "${#problems[@]}" problems < <(untracked_stale_effects)
+    (( ${#problems[@]} )) || exit 0
+    notify dialog-warning "LiquidDE needs a rebuild" \
+        "Needs rebuilding: $(printf '%s\n' "${problems[@]%%:*}" | sort -u | paste -sd, | sed 's/,/, /g').
+Run: sudo liquidde-rebuild (details: liquidde-rebuild --status)"
+    exit 0
+fi
+
+# ---- everything else does
+
+(( EUID == 0 )) || { echo "run it as root: sudo $0 $mode $*" >&2; exit 1; }
+mkdir -p "$STATE/stamps"
 
 if [[ $mode == --mark-current ]]; then
-    mkdir -p "${STAMP%/*}" && echo "$current" >"$STAMP"
-    exit 0
-fi
-if [[ $mode == check && -f $STAMP && $(<"$STAMP") == "$current" ]]; then
-    echo "LiquidDE effects are up to date ($current)."
+    for entry in "${PARTS[@]}"; do
+        IFS='|' read -r name _ deps <<<"$entry"
+        [[ " $* " == *" $name "* ]] && key_for "$deps" >"$STATE/stamps/$name"
+    done
     exit 0
 fi
 
-exec 9>/run/liquidde-effects.lock
+exec 9>/run/liquidde-rebuild.lock
 flock 9
 
 home="$(getent passwd "$OWNER" | cut -d: -f6)"
@@ -823,50 +973,90 @@ build() {
     as_owner cmake -S "$1" -B "$1/build" >>"$1/build.log" 2>&1 &&
         as_owner cmake --build "$1/build" >>"$1/build.log" 2>&1
 }
-
-echo "Rebuilding LiquidDE's KWin effects for $current"
-failed=0
-for dir in "${DIRS[@]}"; do
-    [[ -d $dir/build ]] || continue
-    name="${dir##*/}"
+rebuild() {
+    local dir="$1" name="$2"
     as_owner sh -c ': >"$1"' sh "$dir/build.log"
     if ! build "$dir"; then
-        # A new KWin sometimes needs a newer effect; try the latest source once.
-        echo "  $name: build failed, updating the source and trying again"
-        if ! { as_owner git -C "$dir" pull --ff-only --quiet >>"$dir/build.log" 2>&1 && build "$dir"; }; then
-            echo "  $name: failed; see $dir/build.log"
-            tail -n 15 "$dir/build.log" | sed 's/^/    /'
-            failed=1
-            continue
-        fi
+        # A new KWin or Qt sometimes needs newer source; try the latest once.
+        say "  $name: build failed, updating the source and trying again"
+        as_owner git -C "$dir" pull --ff-only --quiet >>"$dir/build.log" 2>&1 && build "$dir" || return 1
     fi
-    if cmake --install "$dir/build" >>"$dir/build.log" 2>&1; then
-        echo "  $name: rebuilt"
+    cmake --install "$dir/build" >>"$dir/build.log" 2>&1
+}
+
+failed=() rebuilt=() effects=()
+for entry in "${PARTS[@]}"; do
+    IFS='|' read -r name dir deps <<<"$entry"
+    [[ -r $dir/build/install_manifest.txt ]] || continue   # not installed
+    key="$(key_for "$deps")" stamp="$STATE/stamps/$name"
+    if [[ $mode == --force ]] && { (( $# == 0 )) || [[ " $* " == *" $name "* ]]; }; then
+        why="asked to"
+    elif why="$(why_broken "$dir")"; [[ -n $why ]]; then
+        :
+    elif [[ ! -f $stamp ]]; then
+        echo "$key" >"$stamp"   # built before this kept track, and it still works
+        continue
+    elif [[ $(<"$stamp") != "$key" ]]; then
+        why="built for [$(<"$stamp")], now [$key]"
     else
-        echo "  $name: installing failed; see $dir/build.log"
-        failed=1
+        continue
+    fi
+
+    say "Rebuilding $name: $why"
+    if rebuild "$dir" "$name" && [[ -z $(why_broken "$dir") ]]; then
+        echo "$key" >"$stamp"
+        rebuilt+=("$name")
+        while IFS= read -r f; do
+            [[ $f == */kwin/effects/plugins/*.so ]] && effects+=("$(basename "$f" .so)")
+        done <"$dir/build/install_manifest.txt"
+        say "  $name: rebuilt"
+    else
+        failed+=("$name: rebuild failed, see $dir/build.log")
+        say "  $name: FAILED, see $dir/build.log"
+        tail -n 15 "$dir/build.log" | sed 's/^/    /'
     fi
 done
 
-(( failed )) && exit 1
-mkdir -p "${STAMP%/*}" && echo "$current" >"$STAMP"
-echo "Done. The effects load the next time KWin starts (log out and back in)."
+mapfile -t -O "${#failed[@]}" failed < <(untracked_stale_effects)
+
+if (( ${#failed[@]} )); then
+    printf '%s\n' "${failed[@]}" >"$STATE/failed"
+    say "Not everything could be rebuilt: $(printf '%s; ' "${failed[@]}" | sed 's/; $//')"
+    notify dialog-warning "LiquidDE couldn't rebuild everything" \
+        "Not rebuilt: $(printf '%s, ' "${failed[@]%%:*}" | sed 's/, $//').
+Details: journalctl -t liquidde-rebuild"
+    exit 1
+fi
+rm -f "$STATE/failed"
+(( ${#rebuilt[@]} )) || { echo "LiquidDE is up to date."; exit 0; }
+
+# Load the rebuilt effects into a running KWin that's already the new version. An older KWin
+# refuses them, and keeps the ones it has loaded: they come back at the next login.
+for e in "${effects[@]}"; do
+    in_session gdbus call --session --dest org.kde.KWin --object-path /Effects \
+        --method org.kde.kwin.Effects.isEffectLoaded "$e" 2>/dev/null | grep -q true && continue
+    in_session gdbus call --session --dest org.kde.KWin --object-path /Effects \
+        --method org.kde.kwin.Effects.loadEffect "$e" >/dev/null 2>&1 || true
+done
+say "Rebuilt: ${rebuilt[*]}. Log out and back in to use the new versions."
+notify system-software-update "LiquidDE rebuilt" \
+    "Rebuilt ${rebuilt[*]} for the updated system. Log out and back in to use them."
 EOF
 }
 
 rebuild_service() {
     cat <<EOF
 [Unit]
-Description=Rebuild LiquidDE's KWin effects after a KWin or Qt update
-# Before the login screen, so the effects are ready at login. Only builds when KWin or Qt
-# changed since the last build; otherwise it's done in a moment.
+Description=Rebuild LiquidDE parts after a KWin, Qt or Plasma update
+# Before the login screen, so everything works at login. It only builds what's stale or broken
+# (normally the pacman hook has done that already), otherwise it's done in a moment.
 Before=display-manager.service
 After=local-fs.target
 
 [Service]
 Type=oneshot
 ExecStart=$REBUILD_BIN
-TimeoutStartSec=20min
+TimeoutStartSec=45min
 
 [Install]
 WantedBy=multi-user.target
@@ -881,69 +1071,102 @@ Operation = Upgrade
 Type = Package
 Target = kwin
 Target = qt6-base
+Target = qt6-declarative
+Target = libplasma
+Target = plasma-workspace
 
 [Action]
-Description = Rebuilding LiquidDE's KWin effects for the new KWin/Qt...
+Description = Rebuilding LiquidDE for the updated KWin/Qt/Plasma...
 When = PostTransaction
 Exec = $REBUILD_BIN
 EOF
 }
 
-# The effect sources that are installed (their build has an install manifest).
-installed_effect_dirs() {
-    local p dir
-    for p in "${EFFECT_PARTS[@]}"; do
-        dir="$(srcdir "$p")"
-        [[ -f $dir/build/install_manifest.txt ]] && printf '%s\n' "$dir"
+rebuild_autostart() {
+    cat <<EOF
+[Desktop Entry]
+Type=Application
+Name=LiquidDE rebuild check
+Comment=Shows a notification if a LiquidDE part needs rebuilding after a system update
+Exec=$REBUILD_BIN --notify
+NoDisplay=true
+OnlyShowIn=KDE;
+X-KDE-autostart-phase=2
+EOF
+}
+
+# The compiled parts that are installed (their build has an install manifest), in build order.
+installed_compiled_parts() {
+    local p
+    for p in "${COMPILED_PARTS[@]}"; do
+        [[ -f "$(srcdir "$p")/build/install_manifest.txt" ]] && printf '%s\n' "$p"
     done
     return 0
 }
 
-# Sets up, updates or removes the automatic rebuilds to match the effects that are installed.
-sync_auto_rebuild() {
-    local -a dirs
-    mapfile -t dirs < <(installed_effect_dirs)
+remove_old_rebuild_files() {
+    local f found=0
+    for f in "${OLD_REBUILD_FILES[@]}"; do [[ -e $f ]] && found=1; done
+    (( found )) || return 0
+    if have systemctl; then sudo systemctl disable --quiet liquidde-effects.service 2>/dev/null || true; fi
+    sudo rm -f "${OLD_REBUILD_FILES[@]}"
+}
 
-    if (( ${#dirs[@]} == 0 )); then
+# Sets up, updates or removes the automatic rebuilds to match the compiled parts that are
+# installed, then repairs anything already stale or broken (an install from before this kept
+# track, or one rebuilt by hand that the last KWin update broke).
+sync_auto_rebuild() {
+    local -a parts
+    mapfile -t parts < <(installed_compiled_parts)
+    remove_old_rebuild_files
+
+    if (( ${#parts[@]} == 0 )); then
         [[ -e $REBUILD_CONF || -e $REBUILD_BIN ]] || return 0
-        if have systemctl; then sudo systemctl disable --quiet liquidde-effects.service 2>/dev/null || true; fi
-        sudo rm -f "$REBUILD_BIN" "$REBUILD_CONF" "$REBUILD_UNIT" "$REBUILD_HOOK" "$REBUILD_STAMP"
-        sudo rmdir "${REBUILD_CONF%/*}" "${REBUILD_STAMP%/*}" 2>/dev/null || true
+        if have systemctl; then sudo systemctl disable --quiet liquidde-rebuild.service 2>/dev/null || true; fi
+        sudo rm -f "$REBUILD_BIN" "$REBUILD_CONF" "$REBUILD_UNIT" "$REBUILD_HOOK" "$REBUILD_AUTOSTART"
+        sudo rm -rf "$REBUILD_STATE"
+        sudo rmdir "${REBUILD_CONF%/*}" 2>/dev/null || true
         have systemctl && sudo systemctl daemon-reload
-        ok "Removed the automatic effect rebuilds"
+        ok "Removed the automatic rebuilds"
         return 0
     fi
 
     if [[ ! -e $REBUILD_CONF ]]; then
+        [[ ${1:-} == --no-repair ]] && return 0
         (( AUTO_REBUILD )) || { info "Automatic rebuilds are off (--no-auto-rebuild)."; return 0; }
-        info "KWin only loads effects built for its exact version, so a KWin or Qt update"
-        info "turns the glass and rounded corners off until they're rebuilt."
-        ask "Rebuild them automatically after KWin and Qt updates?" y || {
-            info "OK. After a KWin update, run: $RERUN --only dock,corners"
+        info "KWin only loads effects built for its exact version, and the apps use Qt and Plasma"
+        info "interfaces that change between versions. After a KWin, Qt or Plasma update, the glass,"
+        info "the rounded corners or an app stop working until they're rebuilt."
+        ask "Rebuild them automatically after those updates?" y || {
+            info "OK. After such an update, run this again, or: $RERUN --only ${parts[*]// /,}"
             return 0
         }
     fi
 
+    local p
     {
         echo "# Written by LiquidDE's install.sh; read by $REBUILD_BIN."
         printf 'OWNER=%q\n' "$(id -un)"
-        printf 'DIRS=('; printf ' %q' "${dirs[@]}"; printf ' )\n'
+        echo 'PARTS=('
+        for p in "${parts[@]}"; do printf '    %q\n' "$p|$(srcdir "$p")|${REBUILD_ON[$p]}"; done
+        echo ')'
     } | sudo_write 644 "$REBUILD_CONF"
     rebuild_helper | sudo_write 755 "$REBUILD_BIN"
-    sudo "$REBUILD_BIN" --mark-current   # what's installed now was just built
-
+    rebuild_autostart | sudo_write 644 "$REBUILD_AUTOSTART"
+    rebuild_hook | sudo_write 644 "$REBUILD_HOOK"
+    ok "Rebuilt right after pacman updates KWin, Qt or Plasma"
     if have systemctl; then
         rebuild_service | sudo_write 644 "$REBUILD_UNIT"
         sudo systemctl daemon-reload
-        sudo systemctl enable --quiet liquidde-effects.service
-        ok "Effects are checked at boot and rebuilt if KWin or Qt changed"
-    else
-        warn "No systemd, so no check at boot; run 'sudo $REBUILD_BIN' after KWin updates."
+        sudo systemctl enable --quiet liquidde-rebuild.service
+        ok "Checked again at boot, and you get a notification if something still needs a rebuild"
     fi
-    if have pacman; then
-        rebuild_hook | sudo_write 644 "$REBUILD_HOOK"
-        ok "Effects are rebuilt right after pacman updates KWin or Qt"
-    fi
+
+    # What this run built is up to date; the helper checks the rest and repairs what's broken
+    # (not when uninstalling: then it only updates the list).
+    [[ ${1:-} == --no-repair ]] && return 0
+    (( ${#BUILT[@]} )) && sudo "$REBUILD_BIN" --mark-current "${BUILT[@]}"
+    sudo "$REBUILD_BIN" | sed 's/^/    /' || warn "Not everything could be rebuilt; see: liquidde-rebuild --status"
 }
 
 # ---------------------------------------------------------------- main
@@ -955,7 +1178,8 @@ printf '%sLiquidDE%s %s- Liquid Glass, without the ass%s\n' "$B" "$R" "$DIM" "$R
 
 if (( UNINSTALL )); then
     for p in "${PARTS[@]}"; do uninstall_part "$p"; done
-    if wants dock || wants corners; then step "Automatic effect rebuilds"; sync_auto_rebuild; fi
+    step "Automatic rebuilds"
+    sync_auto_rebuild --no-repair
     printf '\nDone. The sources are still in %s; delete that folder if you like.\n' "$SRC_DIR"
     exit 0
 fi
@@ -983,10 +1207,10 @@ for p in "${PARTS[@]}"; do
     esac
 done
 
-if wants dock || wants corners; then
-    step "Automatic effect rebuilds"
-    sync_auto_rebuild
-fi
+# Every run, whatever parts were picked: tracks all installed compiled parts and repairs any that
+# an update broke since they were built.
+step "Automatic rebuilds"
+sync_auto_rebuild
 
 if wants scouter; then
     step "Default file manager"
@@ -1000,9 +1224,9 @@ if wants dock; then
 fi
 
 step "Done"
-if { wants dock || wants corners; } && [[ -e $REBUILD_CONF ]]; then
-    info "The KWin effects rebuild themselves after KWin and Qt updates. To rebuild them by hand:"
-    info "    sudo $REBUILD_BIN --force"
+if [[ -e $REBUILD_CONF ]]; then
+    info "Everything rebuilds itself after KWin, Qt and Plasma updates. To check or rebuild by hand:"
+    info "    liquidde-rebuild --status        sudo liquidde-rebuild --force [dock ...]"
     echo
 fi
 wants scouter && info "Scouter is in your app menu (or run: scouter)."
