@@ -562,6 +562,35 @@ dock_write_launchers() {
     fi
 }
 
+# The glass look, as Liquid Settings → Glass sets it in kwinrc [Effect-liquidglass]. Clearing
+# these keys gives the effect's built-in defaults back, like that page's Restore Defaults.
+GLASS_KEYS=(CornerRadius Squircle BezelWidth Refraction Aberration BlurRadius Saturation Highlight
+            Tint ShapeInsetTop PopupSpring PopupSpringDuration PopupAnimationDuration
+            NotificationAnimationDuration)
+
+# Offers to put the glass back to the defaults. Asks only if some of it was changed, and the
+# answer is no unless the user says yes (also with --yes).
+setup_glass() {
+    local k; local -a set=()
+    for k in "${GLASS_KEYS[@]}"; do
+        [[ -n $(kreadconfig6 --file kwinrc --group Effect-liquidglass --key "$k" 2>/dev/null) ]] && set+=("$k")
+    done
+    if (( ! ${#set[@]} )); then
+        ok "The glass uses the default settings"
+        return 0
+    fi
+    if ! ask "Reset your glass settings (rim, refraction, tint, animations...) to the LiquidDE defaults?" n; then
+        info "Keeping your glass settings."
+        return 0
+    fi
+    cp "$CONFIG/kwinrc" "$(backup_dir)/kwinrc"
+    for k in "${set[@]}"; do
+        kwriteconfig6 --file kwinrc --group Effect-liquidglass --key "$k" --delete
+    done
+    have dbus-send && dbus-send --session --dest=org.kde.KWin /KWin org.kde.KWin.reconfigure >/dev/null 2>&1 || true
+    ok "Reset the glass to the defaults (your old kwinrc is in $BACKUP)"
+}
+
 setup_dock() {
     # Which file manager goes in the dock.
     local fm=org.kde.dolphin.desktop
@@ -1361,6 +1390,8 @@ fi
 if wants dock; then
     step "Dock"
     setup_dock
+    step "Glass"
+    setup_glass
     step "Panels"
     setup_panels
 fi
