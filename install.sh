@@ -305,10 +305,18 @@ build_and_install() {
     BUILT+=("$1")
 }
 
-kwin_effect() { # kwin_effect load|unload EFFECT_ID
+kwin_effect() { # kwin_effect load|unload EFFECT_ID: succeeds only if KWin says it did
     have dbus-send || return 1
-    dbus-send --session --print-reply --dest=org.kde.KWin /Effects \
-        "org.kde.kwin.Effects.${1}Effect" "string:$2" >/dev/null 2>&1 || return 1
+    local reply
+    if [[ $1 == load ]] && dbus-send --session --print-reply --dest=org.kde.KWin /Effects \
+            org.kde.kwin.Effects.isEffectLoaded "string:$2" 2>/dev/null | grep -q 'boolean true'; then
+        return 0
+    fi
+    reply="$(dbus-send --session --print-reply --dest=org.kde.KWin /Effects \
+        "org.kde.kwin.Effects.${1}Effect" "string:$2" 2>/dev/null)" || return 1
+    # loadEffect answers a boolean (false: KWin refused it, e.g. built for another KWin version);
+    # unloadEffect answers nothing.
+    [[ $1 == unload || $reply == *"boolean true"* ]] || return 1
     dbus-send --session --dest=org.kde.KWin /KWin org.kde.KWin.reconfigure >/dev/null 2>&1 || true
 }
 
@@ -902,18 +910,24 @@ notify() { # notify ICON TITLE BODY
 # KWin effects outside every part's manifest, built for another KWin and not from a package:
 # built by hand, so this can't rebuild them, only say so.
 untracked_stale_effects() {
-    local f v manifests=()
+    local f real v tracked=() seen=" "
+    # Compare real paths: /usr/lib64 is a link to /usr/lib on Arch.
     for entry in "${PARTS[@]}"; do
         IFS='|' read -r _ dir _ <<<"$entry"
-        [[ -r $dir/build/install_manifest.txt ]] && manifests+=("$dir/build/install_manifest.txt")
+        [[ -r $dir/build/install_manifest.txt ]] || continue
+        while IFS= read -r f; do tracked+=("$(readlink -f -- "$f" 2>/dev/null || echo "$f")"); done \
+            <"$dir/build/install_manifest.txt"
     done
-    for f in /usr/lib*/qt6/plugins/kwin/effects/plugins/*.so; do
+    for f in /usr/lib*/qt6/plugins/kwin/effects/plugins/*.so /usr/local/lib*/qt6/plugins/kwin/effects/plugins/*.so; do
         [[ -f $f ]] || continue
-        (( ${#manifests[@]} )) && grep -qxF "$f" "${manifests[@]}" && continue
-        pacman -Qoq "$f" >/dev/null 2>&1 && continue
-        v="$(effect_built_for "$f")"
+        real="$(readlink -f -- "$f")"
+        [[ $seen == *" $real "* ]] && continue
+        seen+="$real "
+        [[ " ${tracked[*]} " == *" $real "* ]] && continue
+        pacman -Qoq "$real" >/dev/null 2>&1 && continue
+        v="$(effect_built_for "$real")"
         [[ -n $v && -n ${VER[kwin]} && $v != "${VER[kwin]}" ]] &&
-            echo "${f##*/} (built by hand for KWin $v)"
+            echo "$real: built by hand for KWin $v, not by the installer (delete it, or rebuild it from its own source)"
     done
 }
 
