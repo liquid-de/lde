@@ -14,6 +14,7 @@
 #   Liquid Glass     global theme: colours, Kvantum, icons, wallpaper (github.com/liquid-de/liquid-glass-theme)
 #   Terminal         fish as your shell with a macOS-style prompt, Konsole with a macOS look
 #                    (light and dark profiles that follow Plasma) and no toolbar
+#   Firefox          macOS-style traffic-light window buttons (userChrome.css)
 #
 # After installing it sets up the desktop: Scouter as the default file manager and in the dock
 # (it asks), the dock's pinned apps (it asks), only the Liquid Shell top bar as a panel, and at
@@ -32,7 +33,7 @@ if [[ -f ${BASH_SOURCE[0]:-} ]]; then RERUN="bash ${BASH_SOURCE[0]}"; else RERUN
 
 # Install order matters: the theme's panel layout uses the top bar from Liquid Shell, and its
 # KWin tweaks configure Rounded Corners, if they're there.
-ALL_PARTS=(dock corners scouter tidedrop beacon settings widgets theme terminal)
+ALL_PARTS=(dock corners scouter tidedrop beacon settings widgets theme terminal firefox)
 
 declare -A REPO=(
     [dock]=liquid-de/liquid-dock
@@ -54,6 +55,7 @@ declare -A NAME=(
     [widgets]="Liquid Widgets (calendar widget, Google Calendar)"
     [theme]="Liquid Glass (Plasma theme)"
     [terminal]="Terminal (fish prompt, Konsole)"
+    [firefox]="Firefox (traffic-light window buttons)"
 )
 
 YES=0 DEPS=1 UNINSTALL=0 AUTO_REBUILD=1
@@ -68,7 +70,7 @@ Downloads, builds and installs LiquidDE: Liquid Shell (dock, top bar and glass e
 KDE Rounded Corners, Scouter, TideDrop (shared clipboard), Liquid Settings, Liquid Widgets
 (calendar widget with Google Calendar) and the Liquid Glass
 theme, and sets up the terminal (fish with a macOS-style prompt, Konsole with a macOS look in
-light and dark, without its toolbar).
+light and dark, without its toolbar) and Firefox's window buttons (macOS-style traffic lights).
 Then it sets up the desktop: Scouter as the default file manager and in the dock, the dock's
 pinned apps and the panels (only the Liquid Shell top bar). Run it again to update everything.
 
@@ -482,6 +484,7 @@ uninstall_part() {
             fi
             ;;
         terminal) uninstall_terminal ;;
+        firefox) uninstall_firefox ;;
     esac
 }
 
@@ -902,6 +905,201 @@ uninstall_terminal() {
     fi
     uninstall_konsole
     info "Your login shell wasn't changed. To switch back: chsh -s /bin/bash"
+}
+
+# ---------------------------------------------------------------- firefox
+
+# macOS-style traffic-light window buttons for Firefox. They go in their own file in the
+# profile's chrome folder, which userChrome.css imports, so your own userChrome.css stays as it
+# is. The prefs go in user.js, between the two marker lines.
+FIREFOX_CSS=liquidde-traffic-lights.css
+FIREFOX_IMPORT="@import url(\"$FIREFOX_CSS\"); /* LiquidDE traffic lights */"
+FIREFOX_PREFS_BEGIN="// LiquidDE begin: traffic-light window buttons"
+FIREFOX_PREFS_END="// LiquidDE end"
+
+firefox_css() {
+    cat <<'EOF'
+/* Traffic-light window buttons only.
+ * Standalone userChrome.css: restyles the title bar buttons (close/minimise/maximise)
+ * as macOS-style circles and touches nothing else.
+ * Needs toolkit.legacyUserProfileCustomizations.stylesheets = true. */
+
+@media (-moz-platform: linux) {
+  .titlebar-buttonbox {
+    display: flex !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    gap: 9px !important;
+    padding: 0 !important;
+  }
+
+  /* breathing room around the button group (tweak these two numbers) */
+  .titlebar-buttonbox-container {
+    padding-inline: 12px 10px !important;
+    align-items: center !important;
+  }
+
+  /* red, yellow, green order */
+  .titlebar-close { order: 1 !important; }
+  .titlebar-min { order: 2 !important; }
+  .titlebar-max, .titlebar-restore { order: 3 !important; }
+
+  .titlebar-button {
+    appearance: none !important;
+    -moz-appearance: none !important;
+    list-style-image: none !important;
+    background-image: none !important;
+    border: none !important;
+    outline: none !important;
+    box-shadow: none !important;
+    filter: none !important;
+    width: 14px !important;
+    height: 14px !important;
+    min-width: 14px !important;
+    min-height: 14px !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border-radius: 50% !important;
+    position: relative !important;
+    opacity: 1 !important;
+  }
+
+  /* hide Firefox's own icon image */
+  .titlebar-button > .toolbarbutton-icon,
+  .titlebar-button > image {
+    display: none !important;
+  }
+
+  /* colours: stay the same on hover, darken when pressed */
+  .titlebar-close,
+  .titlebar-close:hover { background-color: #ff5f57 !important; }
+  .titlebar-min,
+  .titlebar-min:hover { background-color: #febc2e !important; }
+  .titlebar-max, .titlebar-restore,
+  .titlebar-max:hover, .titlebar-restore:hover { background-color: #28c840 !important; }
+  .titlebar-close:hover:active { background-color: #bf4943 !important; }
+  .titlebar-min:hover:active { background-color: #bf9022 !important; }
+  .titlebar-max:hover:active, .titlebar-restore:hover:active { background-color: #1e9630 !important; }
+
+  /* inactive window: grey circles */
+  :root:-moz-window-inactive .titlebar-button {
+    background-color: light-dark(#c7c7c7, #4a4a4a) !important;
+  }
+
+  /* glyph appears only on the button being hovered */
+  .titlebar-button::before {
+    content: "" !important;
+    position: absolute !important;
+    inset: 0 !important;
+    background-size: 9px !important;
+    background-repeat: no-repeat !important;
+    background-position: center !important;
+    opacity: 0 !important;
+    transition: opacity .15s ease !important;
+  }
+  .titlebar-button:hover::before { opacity: 1 !important; }
+
+  .titlebar-close::before { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Cpath d='M1.5 1.5l5 5M6.5 1.5l-5 5' stroke='%23860209' stroke-width='1.3' stroke-linecap='round'/%3E%3C/svg%3E") !important; }
+  .titlebar-min::before { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 2'%3E%3Cpath d='M1 1h6' stroke='%23784800' stroke-width='1.3' stroke-linecap='round'/%3E%3C/svg%3E") !important; }
+  .titlebar-max::before, .titlebar-restore::before { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Cpath d='M4 1.5v5M1.5 4h5' stroke='%23006500' stroke-width='1.3' stroke-linecap='round'/%3E%3C/svg%3E") !important; }
+}
+EOF
+}
+
+firefox_prefs() {
+    cat <<EOF
+$FIREFOX_PREFS_BEGIN
+user_pref("toolkit.legacyUserProfileCustomizations.stylesheets", true);
+user_pref("browser.tabs.inTitlebar", 1);
+$FIREFOX_PREFS_END
+EOF
+}
+
+# Prints the folder of each profile Firefox opens by default (native, Flatpak and Snap):
+# the Default= of its [Install...] sections, or else the profile marked Default=1.
+firefox_profiles() {
+    local root p
+    for root in "$CONFIG/mozilla/firefox" "$HOME/.mozilla/firefox" \
+                "$HOME/.var/app/org.mozilla.firefox/config/mozilla/firefox" \
+                "$HOME/.var/app/org.mozilla.firefox/.mozilla/firefox" \
+                "$HOME/snap/firefox/common/.mozilla/firefox"; do
+        [[ -f $root/profiles.ini ]] || continue
+        while IFS= read -r p; do
+            [[ -n $p ]] || continue
+            [[ $p == /* ]] || p="$root/$p"
+            [[ -d $p ]] && printf '%s\n' "$p"
+        done < <(awk '
+            /^\[/ { sec = $0; next }
+            { k = substr($0, 1, index($0, "=") - 1); v = substr($0, index($0, "=") + 1) }
+            sec ~ /^\[Install/ && k == "Default" { inst[v] = 1 }
+            sec ~ /^\[Profile/ && k == "Path" { path[sec] = v }
+            sec ~ /^\[Profile/ && k == "Default" && v == "1" { def[sec] = 1 }
+            END { n = 0; for (p in inst) { print p; n++ }; if (!n) for (s in def) print path[s] }
+        ' "$root/profiles.ini" | sort -u)
+    done
+}
+
+# Drops the LiquidDE block from a profile's user.js (and the file, if that leaves it empty).
+firefox_drop_prefs() {
+    local js="$1/user.js"
+    [[ -f $js ]] || return 0
+    local rest
+    rest="$(awk -v b="$FIREFOX_PREFS_BEGIN" -v e="$FIREFOX_PREFS_END" '
+        $0 == b { skip = 1; next }  skip && $0 == e { skip = 0; next }  !skip' "$js")"
+    if [[ -z ${rest//[$'\n\t ']/} ]]; then rm -f -- "$js"; else printf '%s\n' "$rest" >"$js"; fi
+}
+
+setup_firefox() {
+    local -a profiles
+    mapfile -t profiles < <(firefox_profiles)
+    if (( ! ${#profiles[@]} )); then
+        if have firefox || have firefox-esr; then
+            info "Firefox has no profile yet. Start it once, close it, then run: $RERUN --only firefox"
+        else
+            info "Firefox isn't installed; skipped."
+        fi
+        return 0
+    fi
+    local dir chrome uc bak
+    for dir in "${profiles[@]}"; do
+        chrome="$dir/chrome" uc="$dir/chrome/userChrome.css"
+        mkdir -p "$chrome"
+        firefox_css >"$chrome/$FIREFOX_CSS"
+        if [[ ! -f $uc ]] || cmp -s <(firefox_css) "$uc"; then
+            # None yet, or a copy of these same buttons: just the import.
+            printf '%s\n' "$FIREFOX_IMPORT" >"$uc"
+        elif ! grep -qxF "$FIREFOX_IMPORT" "$uc"; then
+            # @import has to come before the other rules, so it goes at the top.
+            bak="$uc.liquidde-bak-$(date +%Y%m%d-%H%M%S)"
+            cp -- "$uc" "$bak"
+            { printf '%s\n' "$FIREFOX_IMPORT"; cat -- "$bak"; } >"$uc"
+            info "Added the buttons to your own userChrome.css (backup next to it: userChrome.css.liquidde-bak-*)"
+        fi
+        firefox_drop_prefs "$dir"
+        firefox_prefs >>"$dir/user.js"
+        ok "Traffic-light window buttons in Firefox (${dir##*/})"
+    done
+    if pgrep -x firefox >/dev/null || pgrep -x firefox-bin >/dev/null; then
+        info "Restart Firefox to see them."
+    fi
+}
+
+uninstall_firefox() {
+    local -a profiles
+    mapfile -t profiles < <(firefox_profiles)
+    local dir uc rest
+    for dir in "${profiles[@]}"; do
+        uc="$dir/chrome/userChrome.css"
+        [[ -f $dir/chrome/$FIREFOX_CSS ]] || grep -qsxF "$FIREFOX_IMPORT" "$uc" || continue
+        rm -f -- "$dir/chrome/$FIREFOX_CSS"
+        if [[ -f $uc ]]; then
+            rest="$(grep -vxF "$FIREFOX_IMPORT" "$uc" || true)"
+            if [[ -z ${rest//[$'\n\t ']/} ]]; then rm -f -- "$uc"; else printf '%s\n' "$rest" >"$uc"; fi
+        fi
+        firefox_drop_prefs "$dir"
+        ok "Removed the traffic-light buttons from Firefox (${dir##*/})"
+    done
+    info "Firefox keeps drawing its own title bar; untick it back in Customize Toolbar → Title Bar if you like."
 }
 
 # ---------------------------------------------------------------- automatic rebuilds
@@ -1375,6 +1573,7 @@ for p in "${PARTS[@]}"; do
         beacon) install_beacon ;;
         theme) install_theme ;;
         terminal) setup_terminal ;;
+        firefox) setup_firefox ;;
     esac
 done
 
