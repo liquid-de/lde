@@ -707,8 +707,17 @@ end
 EOF
 }
 
-# Konsole's toolbars ("New Tab", "Split View", ... and the session toolbar), hidden.
+# Konsole's toolbars ("New Tab", "Split View", ... and the session toolbar), hidden. KXmlGui no
+# longer reads "[Toolbar ...] Hidden" from konsolerc: the toolbars show or hide as the window's
+# saved State (Qt's QMainWindow::saveState) in konsolestaterc says. This one has both toolbars
+# and the Quick Commands and SSH Manager panels hidden.
 KONSOLE_TOOLBARS=(mainToolBar sessionToolbar)
+KONSOLE_STATERC="${XDG_STATE_HOME:-$HOME/.local/state}/konsolestaterc"
+KONSOLE_STATE=AAAA/wAAAAD9AAAAAQAAAAAAAAAAAAAAAPwCAAAAAvsAAAAiAFEAdQBpAGMAawBDAG8AbQBtAGEAbgBkAHMARABvAGMAawAAAAAA/////wAAAXsA////+wAAABwAUwBTAEgATQBhAG4AYQBnAGUAcgBEAG8AYwBrAAAAAAD/////AAABDQD///8AAAQ5AAACXAAAAAQAAAAEAAAACAAAAAj8AAAAAQAAAAIAAAACAAAAFgBtAGEAaQBuAFQAbwBvAGwAQgBhAHIAAAAAAP////8AAAAAAAAAAAAAABwAcwBlAHMAcwBpAG8AbgBUAG8AbwBsAGIAYQByAAAAAAD/////AAAAAAAAAAA=
+# A Konsole window that's open during the install saves its State when it closes, toolbars shown;
+# this sets it again once, at the next login.
+KONSOLE_ONCE="$CONFIG/autostart/liquidde-konsole-toolbars.desktop"
+KONSOLE_ONCE_SH="${XDG_DATA_HOME:-$HOME/.local/share}/liquidde/konsole-toolbars.sh"
 
 # Konsole's look: the "MacOS" profile (dark) and "MacOS Light", each with its color scheme and an
 # 8px margin. Konsole switches between them when Plasma goes light or dark (a Konsole too old
@@ -753,8 +762,8 @@ konsole_scheme() {
 
 # konsole_profile NAME SCHEME: a Konsole .profile.
 konsole_profile() {
-    printf '[Appearance]\nColorScheme=%s\nTerminalCenter=false\nTerminalMargin=8\n\n' "$2"
-    printf '[General]\nName=%s\nParent=FALLBACK/\n' "$1"
+    printf '[Appearance]\nColorScheme=%s\n\n' "$2"
+    printf '[General]\nName=%s\nParent=FALLBACK/\nTerminalCenter=false\nTerminalMargin=8\n' "$1"
 }
 
 konsolerc() { # konsolerc GROUP KEY [VALUE]: reads KEY, or writes VALUE
@@ -781,10 +790,22 @@ setup_konsole() {
     ok "Konsole uses the MacOS profile, and MacOS Light when Plasma is light"
 
     local tb
-    for tb in "${KONSOLE_TOOLBARS[@]}"; do
-        kwriteconfig6 --file konsolerc --group MainWindow --group "Toolbar $tb" --key Hidden true
+    for tb in "${KONSOLE_TOOLBARS[@]}"; do   # what earlier versions of this script set
+        kwriteconfig6 --file konsolerc --group MainWindow --group "Toolbar $tb" --key Hidden --delete 2>/dev/null || true
     done
-    ok "Konsole's toolbars are hidden (new windows)"
+    mkdir -p "${KONSOLE_STATERC%/*}"
+    kwriteconfig6 --file "$KONSOLE_STATERC" --group MainWindow --key State "$KONSOLE_STATE"
+    if pgrep -x konsole >/dev/null; then
+        mkdir -p "${KONSOLE_ONCE%/*}" "${KONSOLE_ONCE_SH%/*}"
+        printf '#!/bin/sh\n# From LiquidDE'"'"'s install.sh: hides Konsole'"'"'s toolbars, then removes itself.\n' >"$KONSOLE_ONCE_SH"
+        printf 'kwriteconfig6 --file %q --group MainWindow --key State %q\nrm -f %q "$0"\n' \
+            "$KONSOLE_STATERC" "$KONSOLE_STATE" "$KONSOLE_ONCE" >>"$KONSOLE_ONCE_SH"
+        printf '[Desktop Entry]\nType=Application\nName=LiquidDE Konsole toolbars\nExec=sh "%s"\nNoDisplay=true\nX-KDE-autostart-phase=1\n' \
+            "$KONSOLE_ONCE_SH" >"$KONSOLE_ONCE"
+        ok "Konsole's toolbars are hidden (Konsole is open: from your next login)"
+    else
+        ok "Konsole's toolbars are hidden"
+    fi
 }
 
 uninstall_konsole() {
@@ -804,7 +825,9 @@ uninstall_konsole() {
     for f in "${KONSOLE_TOOLBARS[@]}"; do
         kwriteconfig6 --file konsolerc --group MainWindow --group "Toolbar $f" --key Hidden --delete 2>/dev/null || true
     done
-    ok "Konsole's toolbars are back"
+    rm -f -- "$KONSOLE_ONCE" "$KONSOLE_ONCE_SH"
+    [[ -f $KONSOLE_STATERC ]] && kwriteconfig6 --file "$KONSOLE_STATERC" --group MainWindow --key State --delete 2>/dev/null || true
+    ok "Konsole's toolbars are back (new windows)"
 }
 
 setup_terminal() {
