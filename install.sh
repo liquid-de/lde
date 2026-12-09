@@ -2,8 +2,8 @@
 # LiquidDE installer: downloads, builds and installs the LiquidDE parts on a KDE Plasma 6 desktop.
 #
 #   Liquid Shell     dock, top bar and the liquidglass KWin effect   (github.com/liquid-de/liquid-dock)
-#   Rounded Corners  rounded window corners (KWin effect, by Matin Lotfaliei)
-#                                                    (github.com/matinlotfali/KDE-Rounded-Corners)
+#   Rounded Corners  macOS-style squircle window corners, edge and shadows (KWin effect)
+#                                                    (github.com/liquid-de/liquid-rounded-corners)
 #   Scouter          file manager                                     (github.com/liquid-de/scouter)
 #   TideDrop         end-to-end encrypted shared clipboard and file sending between your
 #                    devices, through your own server               (github.com/liquid-de/tidedrop)
@@ -31,13 +31,12 @@ SCRIPT_URL="https://liquid-de.github.io/lde/install.sh"
 # How to run this script again: from the file, or with curl when it was piped into bash.
 if [[ -f ${BASH_SOURCE[0]:-} ]]; then RERUN="bash ${BASH_SOURCE[0]}"; else RERUN="curl -fsSL $SCRIPT_URL | bash -s --"; fi
 
-# Install order matters: the theme's panel layout uses the top bar from Liquid Shell, and its
-# KWin tweaks configure Rounded Corners, if they're there.
+# Install order matters: the theme's panel layout uses the top bar from Liquid Shell.
 ALL_PARTS=(dock corners scouter tidedrop beacon settings widgets theme terminal firefox)
 
 declare -A REPO=(
     [dock]=liquid-de/liquid-dock
-    [corners]=matinlotfali/KDE-Rounded-Corners
+    [corners]=liquid-de/liquid-rounded-corners
     [scouter]=liquid-de/scouter
     [tidedrop]=liquid-de/tidedrop
     [beacon]=liquid-de/beacon
@@ -47,7 +46,7 @@ declare -A REPO=(
 )
 declare -A NAME=(
     [dock]="Liquid Shell (dock, top bar, glass effect)"
-    [corners]="KDE Rounded Corners (window corners effect)"
+    [corners]="Liquid Rounded Corners (window corners and shadows)"
     [scouter]="Scouter (file manager)"
     [tidedrop]="TideDrop (shared clipboard)"
     [beacon]="Beacon (search, Meta+Space)"
@@ -67,7 +66,7 @@ usage() {
 Usage: bash install.sh [options] [-- theme options]
 
 Downloads, builds and installs LiquidDE: Liquid Shell (dock, top bar and glass effect),
-KDE Rounded Corners, Scouter, TideDrop (shared clipboard), Liquid Settings, Liquid Widgets
+Liquid Rounded Corners, Scouter, TideDrop (shared clipboard), Liquid Settings, Liquid Widgets
 (calendar widget with Google Calendar) and the Liquid Glass
 theme, and sets up the terminal (fish with a macOS-style prompt, Konsole with a macOS look in
 light and dark, without its toolbar) and Firefox's window buttons (macOS-style traffic lights).
@@ -207,8 +206,8 @@ pacman_pkgs() {
     wants dock && pk+=(kwin wayland wayland-protocols plasma-wayland-protocols libepoxy
                        vulkan-headers vulkan-icd-loader kconfig kcoreaddons kwindowsystem kio
                        kservice plasma-activities-stats layer-shell-qt libplasma plasma-workspace)
-    wants corners && pk+=(kwin kconfigwidgets ki18n kcmutils libepoxy libxcb libdrm wayland
-                          vulkan-headers)
+    wants corners && pk+=(kwin kconfig kcoreaddons kwindowsystem kcmutils libepoxy libdrm wayland
+                          vulkan-headers vulkan-icd-loader)
     wants scouter && pk+=(ki18n kxmlgui kparts kconfigwidgets kcolorscheme kiconthemes kbookmarks
                           solid kitemviews kwidgetsaddons kdbusaddons kfilemetadata baloo
                           baloo-widgets kcompletion kjobwidgets kio kservice)
@@ -406,16 +405,37 @@ install_tidedrop() {
     info "see $GITHUB/${REPO[tidedrop]}#server. Set it up in Liquid Settings → TideDrop."
 }
 
+# Earlier versions installed KDE Rounded Corners (kwin4_effect_shapecorners) instead. Both round
+# the same windows, so take it out: unload it, turn it off, and remove what this script installed.
+remove_shapecorners() {
+    local old="$SRC_DIR/KDE-Rounded-Corners"
+    kwin_effect unload kwin4_effect_shapecorners || true
+    if [[ -n $(kreadconfig6 --file kwinrc --group Plugins --key kwin4_effect_shapecornersEnabled 2>/dev/null) ]] \
+            || compgen -G '/usr/lib*/qt6/plugins/kwin/effects/plugins/kwin4_effect_shapecorners.so' >/dev/null; then
+        kwriteconfig6 --file kwinrc --group Plugins --key kwin4_effect_shapecornersEnabled false
+    fi
+    if [[ -f $old/build/install_manifest.txt ]]; then
+        sudo xargs -d '\n' rm -f -- <"$old/build/install_manifest.txt"
+        rm -rf "$old"
+        ok "Removed KDE Rounded Corners (replaced by Liquid Rounded Corners)"
+    elif have pacman && pacman -Qq kwin-effect-rounded-corners-git >/dev/null 2>&1; then
+        warn "KDE Rounded Corners is installed as a package; it's turned off now. Remove it with:"
+        warn "  sudo pacman -Rns kwin-effect-rounded-corners-git"
+    fi
+}
+
 install_corners() {
+    remove_shapecorners
     fetch corners
     build_and_install corners
-    # Enabled by default once installed; this turns it on in the running KWin too.
-    if kwin_effect load kwin4_effect_shapecorners; then
-        ok "Loaded the Rounded Corners effect into KWin"
+    # On by default; this turns it on in the running KWin too.
+    kwriteconfig6 --file kwinrc --group Plugins --key liquidroundedcornersEnabled true
+    if kwin_effect load liquidroundedcorners; then
+        ok "Loaded the Liquid Rounded Corners effect into KWin"
     else
-        warn "Couldn't load Rounded Corners into the running KWin; it loads at your next login."
+        warn "Couldn't load Liquid Rounded Corners into the running KWin; it loads at your next login."
     fi
-    info "Settings: System Settings → Window Management → Desktop Effects → Rounded Corners."
+    info "Settings: System Settings → Window Management → Desktop Effects → Liquid Rounded Corners."
 }
 
 install_theme() {
@@ -448,7 +468,8 @@ uninstall_part() {
             info "Remove the Liquid Shell Top Bar panel yourself if you added it (right-click it → Remove Panel)."
             ;;
         corners)
-            kwin_effect unload kwin4_effect_shapecorners || true
+            kwin_effect unload liquidroundedcorners || true
+            kwriteconfig6 --file kwinrc --group Plugins --key liquidroundedcornersEnabled --delete
             uninstall_cmake corners
             ;;
         scouter)

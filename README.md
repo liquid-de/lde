@@ -4,13 +4,12 @@ Customized Liquid Glass shell, dock, and apps for KDE Plasma based Linux desktop
 
 <li><a href="https://github.com/liquid-de/liquid-glass-theme">Liquid Glass (Plasma Theme)</a></li>
 <li><a href="https://github.com/liquid-de/liquid-dock">Liquid Dock</a></li>
+<li><a href="https://github.com/liquid-de/liquid-rounded-corners">Liquid Rounded Corners (Window Corners, Shadows)</a></li>
 <li><a href="https://github.com/liquid-de/scouter">Scouter (File Manager)</a></li>
 <li><a href="https://github.com/liquid-de/tidedrop">TideDrop (Shared Clipboard)</a></li>
 <li><a href="https://github.com/liquid-de/beacon">Beacon (Search, Meta+Space)</a></li>
 <li><a href="https://github.com/liquid-de/liquid-settings">Liquid Settings (Settings Manager)</a></li>
 <li><a href="https://github.com/liquid-de/liquid-widgets">Liquid Widgets (Calendar Widget, Google Calendar)</a></li>
-
-Also installs [KDE Rounded Corners](https://github.com/matinlotfali/KDE-Rounded-Corners) by Matin Lotfaliei, a KWin effect that rounds the corners of your windows.
 
 ## Install
 
@@ -64,8 +63,10 @@ The script:
    already there);
 4. builds and installs **Liquid Shell** (dock, top bar and the `liquidglass` KWin effect), loads
    the effect into the running KWin, starts the dock and offers to start it at login;
-5. builds and installs **KDE Rounded Corners** and turns it on in the running KWin (its settings
-   are in System Settings → Window Management → Desktop Effects → Rounded Corners);
+5. builds and installs **Liquid Rounded Corners** (macOS-style squircle window corners, edge and
+   shadows, replacing KWin's window shadows) and turns it on in the running KWin. Its settings
+   are in System Settings → Window Management → Desktop Effects → Liquid Rounded Corners. If an
+   earlier run installed KDE Rounded Corners, it's turned off and removed;
 6. sets up **automatic rebuilds** after KWin, Qt and Plasma updates (see below), after asking;
 7. builds and installs **Scouter**, **TideDrop** (an end-to-end encrypted shared clipboard and
    "Send to TideDrop" for files, between your PCs and phone through your own server; it starts
@@ -134,7 +135,7 @@ rebuilds whatever an update made stale or broke:
 
 - A **pacman hook** runs it right after pacman (or yay) updates `kwin`, `qt6-base`,
   `qt6-declarative`, `libplasma` or `plasma-workspace`. It only rebuilds the parts that depend
-  on what changed (a Plasma update: the dock, Rounded Corners and the widgets; a Qt update: all
+  on what changed (a Plasma update: the dock and the widgets; a Qt update: all
   of them but TideDrop), and loads the rebuilt effects if KWin is already the new version.
 - **At boot**, `liquidde-rebuild.service` checks again before the login screen, for updates
   from Discover and for a rebuild that failed. When nothing needs it, it's done at once.
@@ -185,12 +186,13 @@ liquid-dock &
 cp /usr/share/applications/org.kde.liquiddock.desktop ~/.config/autostart/   # start at login
 cd ..
 
-# KDE Rounded Corners (build dependencies: see its README)
-git clone https://github.com/matinlotfali/KDE-Rounded-Corners.git
-cmake -S KDE-Rounded-Corners -B KDE-Rounded-Corners/build -DCMAKE_INSTALL_PREFIX=/usr
-cmake --build KDE-Rounded-Corners/build
-sudo cmake --install KDE-Rounded-Corners/build
-qdbus6 org.kde.KWin /Effects org.kde.kwin.Effects.loadEffect kwin4_effect_shapecorners
+# Liquid Rounded Corners (window corners and shadows)
+git clone https://github.com/liquid-de/liquid-rounded-corners.git
+cmake -S liquid-rounded-corners -B liquid-rounded-corners/build -DCMAKE_INSTALL_PREFIX=/usr
+cmake --build liquid-rounded-corners/build
+sudo cmake --install liquid-rounded-corners/build
+kwriteconfig6 --file kwinrc --group Plugins --key liquidroundedcornersEnabled true
+qdbus6 org.kde.KWin /Effects org.kde.kwin.Effects.loadEffect liquidroundedcorners
 
 # Scouter (file manager), TideDrop (shared clipboard; needs libsodium and qtkeychain-qt6), Liquid
 # Settings and Liquid Widgets (calendar widget; needs qt6-networkauth and qtkeychain-qt6)
