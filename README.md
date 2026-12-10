@@ -85,8 +85,10 @@ The script:
    font and SF Mono 10 as the fixed-width font. It asks before replacing your panels;
 9. sets up the **terminal**: installs `fish` and makes it your shell, writes
    `~/.config/fish/config.fish` (a macOS-style `Last login: … on pts/N` greeting, the git branch
-   above a `user@host dir % ` prompt; your old one is kept as `config.fish.liquidde-bak-*`), and
-   hides Konsole's toolbars ("New Tab", "Split View", …);
+   above a `user@host dir % ` prompt; your old one is kept as `config.fish.liquidde-bak-*`), gives
+   Konsole macOS Terminal's look (the "MacOS" profile, `#1E1E1E` background, in dark mode and
+   "MacOS Light", white, in light mode, following Plasma) and hides its toolbars ("New Tab",
+   "Split View", …);
 10. asks whether **Scouter** should be your default file manager instead of Dolphin (folders and
     "Show in folder" in other apps open in Scouter);
 11. sets up the **dock**: asks whether to pin Scouter instead of Dolphin, and whether to replace
@@ -112,8 +114,10 @@ end of it.
 
 The theme installer's own options are `--layout` / `--no-layout` (replace / keep your panels and
 desktop widgets; it asks, default yes), `--tweaks` / `--no-tweaks` (blur, Magic Lamp, Rounded
-Corners settings that match the theme, faster animations; it asks, default yes) and `--no-apply`
-(copy the files only). See the [theme's README](https://github.com/liquid-de/liquid-glass-theme#install).
+Corners settings that match the theme, faster animations; it asks, default yes),
+`--login-screen` / `--no-login-screen` (the macOS-style Liquid Glass login screen; switches the
+login manager to SDDM and needs `sudo`; it asks, default yes, and `-y` skips it) and `--no-apply`
+(copy the files only). The theme always brings the matching lock screen (Meta+L). See the [theme's README](https://github.com/liquid-de/liquid-glass-theme#install).
 
 ### After installing
 

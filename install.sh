@@ -88,6 +88,7 @@ pinned apps and the panels (only the Liquid Shell top bar). Run it again to upda
 
 Anything after -- goes to the theme's own installer, for example:
   bash install.sh -y -- --no-layout --no-tweaks
+  bash install.sh -y -- --login-screen    # also the Mac-style login screen (switches to SDDM)
 
 Examples:
   bash install.sh                     # everything
@@ -779,8 +780,9 @@ KONSOLE_DATA="${XDG_DATA_HOME:-$HOME/.local/share}/konsole"
 KONSOLE_FILES=(MacOS.colorscheme MacOSLight.colorscheme MacOS.profile "MacOS Light.profile")
 
 # Each color as Section=r,g,b: background, foreground and the 8 ANSI colors (normal, faint, intense).
+# The backgrounds are macOS Terminal's: #1E1E1E in dark mode, white in light mode.
 MACOS_DARK=(
-    Background=25,27,31 BackgroundFaint=25,27,31 BackgroundIntense=25,27,31
+    Background=30,30,30 BackgroundFaint=30,30,30 BackgroundIntense=30,30,30
     Foreground=255,255,255 ForegroundFaint=255,255,255 ForegroundIntense=255,255,255
     Color0=87,109,132 Color0Faint=65,80,98 Color0Intense=132,162,191
     Color1=164,60,60 Color1Faint=113,58,56 Color1Intense=232,109,97
@@ -805,12 +807,12 @@ MACOS_LIGHT=(
     Color7=160,165,175 Color7Faint=200,203,210 Color7Intense=214,218,226
 )
 
-# konsole_scheme DESCRIPTION Section=r,g,b...: a Konsole .colorscheme, translucent with blur.
+# konsole_scheme DESCRIPTION Section=r,g,b...: a Konsole .colorscheme, opaque like macOS Terminal.
 konsole_scheme() {
     local kv
     for kv in "${@:2}"; do printf '[%s]\nColor=%s\n\n' "${kv%%=*}" "${kv#*=}"; done
-    printf '[General]\nAnchor=0.5,0.5\nBlur=true\nColorRandomization=false\nDescription=%s\n' "$1"
-    printf 'FillStyle=Tile\nOpacity=0.8\nWallpaper=\nWallpaperFlipType=NoFlip\nWallpaperOpacity=1\n'
+    printf '[General]\nAnchor=0.5,0.5\nBlur=false\nColorRandomization=false\nDescription=%s\n' "$1"
+    printf 'FillStyle=Tile\nOpacity=1\nWallpaper=\nWallpaperFlipType=NoFlip\nWallpaperOpacity=1\n'
 }
 
 # konsole_profile NAME SCHEME: a Konsole .profile.
