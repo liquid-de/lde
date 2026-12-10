@@ -103,7 +103,7 @@ end of it.
 
 | Option | |
 |---|---|
-| `-y`, `--yes` | No questions: install dependencies, start the dock at login, apply the theme with its panel layout and KWin tweaks, make Scouter the default file manager and pin it in the dock instead of Dolphin; keeps your other dock pins and never reboots |
+| `-y`, `--yes` | No questions: install dependencies, start the dock at login, apply the theme with its KWin tweaks, make Scouter the default file manager and pin it in the dock instead of Dolphin; keeps your other dock pins and never reboots |
 | `--no-deps` | Don't install build dependencies with the package manager |
 | `--no-auto-rebuild` | Don't set up automatic rebuilds after KWin, Qt and Plasma updates |
 | `--only dock,theme` | Only these parts (`dock`, `corners`, `scouter`, `tidedrop`, `settings`, `widgets`, `theme`, `terminal`) |
@@ -112,8 +112,11 @@ end of it.
 | `--uninstall` | Remove the selected parts again |
 | `-- …` | Pass the rest to the theme installer, e.g. `bash install.sh -- --layout --tweaks` |
 
+Your desktop widgets and wallpaper are kept: the installer replaces your panels with the Liquid
+Shell top bar itself (when it installs the dock) and runs the theme installer with `--no-layout`.
 The theme installer's own options are `--layout` / `--no-layout` (replace / keep your panels and
-desktop widgets; it asks, default yes), `--tweaks` / `--no-tweaks` (blur, Magic Lamp, Rounded
+desktop widgets; `--layout` also removes every desktop widget), `--wallpaper` (also set the
+Liquid Glass wallpaper on the desktop and lock screen; off by default), `--tweaks` / `--no-tweaks` (blur, Magic Lamp, Rounded
 Corners settings that match the theme, faster animations; it asks, default yes),
 `--login-screen` / `--no-login-screen` (the macOS-style Liquid Glass login screen; switches the
 login manager to SDDM and needs `sudo`; it asks, default yes, and `-y` skips it) and `--no-apply`

@@ -74,7 +74,7 @@ Then it sets up the desktop: Scouter as the default file manager and in the dock
 pinned apps and the panels (only the Liquid Shell top bar). Run it again to update everything.
 
   -y, --yes           Don't ask questions: take the default answers (install dependencies,
-                      start the dock at login, apply the theme with its panel layout and KWin
+                      start the dock at login, apply the theme (keeping your desktop widgets) and KWin
                       tweaks, Scouter as the default file manager and in the dock; keep the
                       dock's pinned apps, don't reboot)
       --no-deps       Don't install build dependencies with the package manager
@@ -87,7 +87,8 @@ pinned apps and the panels (only the Liquid Shell top bar). Run it again to upda
   -h, --help          Show this help
 
 Anything after -- goes to the theme's own installer, for example:
-  bash install.sh -y -- --no-layout --no-tweaks
+  bash install.sh -y -- --no-tweaks
+  bash install.sh -- --layout             # replace panels AND desktop widgets with the theme's layout
   bash install.sh -y -- --login-screen    # also the Mac-style login screen (switches to SDDM)
 
 Examples:
@@ -442,6 +443,10 @@ install_corners() {
 install_theme() {
     fetch theme
     local args=("${THEME_ARGS[@]}")
+    # The theme's layout (plasma-apply-lookandfeel --resetLayout) replaces every panel AND every
+    # desktop widget. setup_panels sets up the top bar without touching the widgets, so keep the
+    # layout unless it's asked for with `-- --layout`.
+    [[ " ${args[*]} " == *" --layout "* || " ${args[*]} " == *" --no-layout "* ]] || args=(--no-layout "${args[@]}")
     (( YES )) && args=(-y "${args[@]}")
     # The dock's autostart is handled above, so the theme installer doesn't need --dock.
     with_tty bash "$(srcdir theme)/install.sh" "${args[@]}"
