@@ -972,14 +972,46 @@ firefox_css() {
   .titlebar-min { order: 2 !important; }
   .titlebar-max, .titlebar-restore { order: 3 !important; }
 
+  /* Each button is a glossy disc, like the Liquid Glass window decoration: a fill that
+   * brightens towards the bottom, a thin rim that is darkest on the sides and fades out at
+   * the bottom, and a soft glow underneath. The colours come from these variables. */
+  .titlebar-close {
+    --ldtl-fill: #fd6f6b, #f77368 45%, #f2827a 85%;
+    --ldtl-rim: #d9605f, #b83a38 22%, #a32a27 60%, #c0504c 80%, #cc6d68;
+    --ldtl-glow: rgba(255, 59, 48, .24);
+  }
+  .titlebar-min {
+    --ldtl-fill: #fdbd2c, #fec432 45%, #fdd142 85%;
+    --ldtl-rim: #dba640, #b98420 22%, #996707 60%, #b8891e 80%, #d4ad45;
+    --ldtl-glow: rgba(255, 170, 0, .24);
+  }
+  .titlebar-max, .titlebar-restore {
+    --ldtl-fill: #69cf39, #78d24c 45%, #95d872 85%;
+    --ldtl-rim: #63b343, #52983a 22%, #4b9325 60%, #5e9e3e 80%, #7cbc62;
+    --ldtl-glow: rgba(52, 192, 48, .24);
+  }
+  /* inactive window: grey discs, in colour again while hovered */
+  :root:-moz-window-inactive .titlebar-button:not(:hover) {
+    --ldtl-fill: light-dark(#d2d2d6, #575761), light-dark(#d6d6da, #5a5a64) 45%,
+                 light-dark(#dedee2, #62626c) 85%;
+    --ldtl-rim: light-dark(#c6c6cb, #4c4c55), light-dark(#b8b8be, #43434c) 22%,
+                light-dark(#b0b0b6, #3e3e46) 60%, light-dark(#c2c2c7, #494952) 80%,
+                light-dark(#d6d6da, #5e5e68);
+    --ldtl-glow: light-dark(rgba(142, 142, 150, .16), rgba(0, 0, 0, .24));
+  }
+  /* pressed: a darker shade over the disc */
+  .titlebar-button:hover:active { --ldtl-shade: rgba(0, 0, 0, .2); }
+
   .titlebar-button {
     appearance: none !important;
     -moz-appearance: none !important;
     list-style-image: none !important;
-    background-image: none !important;
-    border: none !important;
+    background: linear-gradient(var(--ldtl-shade, transparent), var(--ldtl-shade, transparent)) border-box,
+                linear-gradient(to bottom, var(--ldtl-fill)) padding-box,
+                linear-gradient(to bottom, var(--ldtl-rim)) border-box !important;
+    border: 0.75px solid transparent !important;
     outline: none !important;
-    box-shadow: none !important;
+    box-shadow: 0 1.2px 2px var(--ldtl-glow) !important;
     filter: none !important;
     width: 14px !important;
     height: 14px !important;
@@ -996,22 +1028,6 @@ firefox_css() {
   .titlebar-button > .toolbarbutton-icon,
   .titlebar-button > image {
     display: none !important;
-  }
-
-  /* colours: stay the same on hover, darken when pressed */
-  .titlebar-close,
-  .titlebar-close:hover { background-color: #ff5f57 !important; }
-  .titlebar-min,
-  .titlebar-min:hover { background-color: #febc2e !important; }
-  .titlebar-max, .titlebar-restore,
-  .titlebar-max:hover, .titlebar-restore:hover { background-color: #28c840 !important; }
-  .titlebar-close:hover:active { background-color: #bf4943 !important; }
-  .titlebar-min:hover:active { background-color: #bf9022 !important; }
-  .titlebar-max:hover:active, .titlebar-restore:hover:active { background-color: #1e9630 !important; }
-
-  /* inactive window: grey circles */
-  :root:-moz-window-inactive .titlebar-button {
-    background-color: light-dark(#c7c7c7, #4a4a4a) !important;
   }
 
   /* glyph appears only on the button being hovered */
